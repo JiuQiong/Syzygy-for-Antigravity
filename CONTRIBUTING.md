@@ -4,7 +4,9 @@ Contributions, bug reports, and new CLI Agent adapters are very welcome!
 
 ## Adding a New Agent Adapter
 
-Syzygy is built around a clean `AgentAdapter` interface so external CLI agents (such as **Claude Code**, **Gemini CLI**, **OpenCode**, or **Aider**) can be integrated without rewriting the orchestration core or dashboard layout.
+Syzygy is built around a clean `AgentAdapter` interface so external CLI agents (such as **Gemini CLI**, **OpenCode**, or **Aider**) can be integrated without rewriting the orchestration core or dashboard layout.
+
+> **Note:** Claude Code is not supported.
 
 ### 3-Step Integration Guide
 

@@ -22,6 +22,10 @@ export class AdapterRegistry {
   }
 
   register(adapter: AgentAdapter): void {
+    const normalized = String(adapter.id).trim().toLowerCase();
+    if (normalized === 'claude' || normalized === 'claude-code' || normalized.includes('claude-code')) {
+      throw new Error('Claude Code is not supported by Syzygy.');
+    }
     this.adapters.set(adapter.id, adapter);
   }
 

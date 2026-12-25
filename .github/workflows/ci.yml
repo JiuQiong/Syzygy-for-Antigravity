@@ -31,3 +31,6 @@ jobs:
 
       - name: Build server & MCP App UI bundle
         run: npm run build
+
+      - name: Run smoke tests
+        run: npm test

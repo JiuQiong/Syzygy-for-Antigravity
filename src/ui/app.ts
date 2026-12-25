@@ -1193,7 +1193,7 @@ function renderKpis(): void {
   const usage: UsageTotals = useJob ? job.usage : metrics.usage;
   const scopeTag = useJob
     ? `${agentShortLabel(job.agentId)} ${t.kpiCurrentTag}`
-    : metricScope === 'all'
+    : metricScope === 'all' || metricScope === 'job'
       ? t.kpiAllTasksTag(metrics.totalJobs)
       : `${agentShortLabel(metricScope)} (${metrics.totalJobs})`;
 
