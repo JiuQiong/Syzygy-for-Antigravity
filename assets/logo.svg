@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <defs>
+    <radialGradient id="spaceBg" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#17233a"/>
+      <stop offset="65%" stop-color="#0d1424"/>
+      <stop offset="100%" stop-color="#070b14"/>
+    </radialGradient>
+    <radialGradient id="coronaGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fbbf24" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#a78bfa" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="syzygyAxis" x1="48" y1="194" x2="208" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="50%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+    <linearGradient id="ringGrad" x1="32" y1="32" x2="224" y2="224" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.9"/>
+      <stop offset="50%" stop-color="#a78bfa" stop-opacity="0.75"/>
+      <stop offset="100%" stop-color="#34d399" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="eclipseRing" x1="94" y1="94" x2="162" y2="162" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fde68a"/>
+      <stop offset="55%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#a78bfa"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded cosmic medallion with ~10% built-in padding -->
+  <rect x="24" y="24" width="208" height="208" rx="52" fill="url(#spaceBg)" stroke="url(#ringGrad)" stroke-width="4.5"/>
+
+  <!-- Subtle Argus outer telemetry orbit & ticks -->
+  <circle cx="128" cy="128" r="80" stroke="#22d3ee" stroke-opacity="0.26" stroke-width="2" stroke-dasharray="10 7"/>
+  <ellipse cx="128" cy="128" rx="84" ry="34" transform="rotate(-38 128 128)" stroke="#a78bfa" stroke-opacity="0.34" stroke-width="2"/>
+
+  <!-- Central eclipse corona glow -->
+  <circle cx="128" cy="128" r="56" fill="url(#coronaGlow)"/>
+
+  <!-- Syzygy celestial alignment axis -->
+  <line x1="56" y1="186" x2="200" y2="70" stroke="url(#syzygyAxis)" stroke-width="4.5" stroke-linecap="round"/>
+
+  <!-- Left-bottom body: Codex (Emerald luminous planet) -->
+  <circle cx="68" cy="176" r="18" fill="#064e3b" stroke="#34d399" stroke-width="3.5"/>
+  <circle cx="68" cy="176" r="7.5" fill="#6ee7b7"/>
+
+  <!-- Center body: Antigravity (Eclipse Sun / Core orchestrator) -->
+  <circle cx="128" cy="128" r="30" fill="#0b1220" stroke="url(#eclipseRing)" stroke-width="5"/>
+  <circle cx="128" cy="128" r="13" fill="#fbbf24"/>
+  <circle cx="124" cy="124" r="4.5" fill="#fef3c7"/>
+
+  <!-- Top-right body: DeepSeek Harness (Cyan luminous satellite) -->
+  <circle cx="188" cy="80" r="18" fill="#083344" stroke="#22d3ee" stroke-width="3.5"/>
+  <circle cx="188" cy="80" r="7.5" fill="#67e8f9"/>
+
+  <!-- Corner telemetry starlight accents -->
+  <circle cx="72" cy="76" r="3" fill="#a78bfa" opacity="0.8"/>
+  <circle cx="186" cy="180" r="2.5" fill="#34d399" opacity="0.75"/>
+</svg>

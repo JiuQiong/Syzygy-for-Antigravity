@@ -1,0 +1,41 @@
+{
+  "name": "syzygy",
+  "version": "1.0.0",
+  "license": "MIT",
+  "author": "JiuQiong",
+  "homepage": "https://github.com/JiuQiong/syzygy#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JiuQiong/syzygy.git"
+  },
+  "type": "module",
+  "description": "Syzygy — Unified multi-agent orchestration, complexity routing (High/Low), usage guardrails, and Argus telemetry MCP App plugin for Antigravity, Codex CLI, and DeepSeek Harness.",
+  "keywords": [
+    "antigravity",
+    "mcp",
+    "mcp-app",
+    "codex",
+    "deepseek-harness",
+    "multi-agent",
+    "orchestration",
+    "telemetry"
+  ],
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.1",
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "yaml": "^2.7.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "esbuild": "^0.25.4",
+    "typescript": "^5.8.3"
+  }
+}

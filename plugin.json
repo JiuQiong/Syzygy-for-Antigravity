@@ -1,0 +1,18 @@
+{
+  "name": "syzygy",
+  "displayName": "Syzygy",
+  "version": "1.0.0",
+  "author": {
+    "name": "JiuQiong",
+    "url": "https://github.com/JiuQiong"
+  },
+  "homepage": "https://github.com/JiuQiong/syzygy",
+  "repository": "https://github.com/JiuQiong/syzygy",
+  "description": "Unified multi-agent orchestration, complexity-based routing (High/Low), usage guardrails, and Argus-inspired telemetry dashboard for Antigravity, OpenAI Codex CLI, and DeepSeek Harness (dsh).",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 Syzygy 监控与路由面板",
+    "按当前 Syzygy 复杂度路由配置派发任务并实时监控",
+    "使用 Syzygy 双审模式同时让 Codex 和 DSH 对当前工作区做只读代码审查"
+  ]
+}

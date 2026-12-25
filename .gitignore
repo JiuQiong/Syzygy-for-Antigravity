@@ -1,0 +1,22 @@
+# Dependencies & Build Artifacts
+node_modules/
+dist/
+
+# Runtime Plugin Data & Local State
+plugin_data/
+patches/
+jobs.json
+settings.json
+*.tmp
+
+# Logs & Environment
+*.log
+npm-debug.log*
+.env
+.env.*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
