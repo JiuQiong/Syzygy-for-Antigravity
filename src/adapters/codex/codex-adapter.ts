@@ -22,6 +22,7 @@ import {
   UsageLimitCheckResult,
 } from '../../types.js';
 import type { AgentAdapter } from '../base.js';
+import { detectBinaryOnDisk } from '../cli-detect.js';
 import { CodexConfigReader } from './codex-config.js';
 import { CodexQuotaReader, getEffectiveWindowUsedPercent } from './codex-quota.js';
 import { HiddenThreadsManager } from './hidden-threads.js';
@@ -52,9 +53,20 @@ export class CodexAdapter implements AgentAdapter {
   private readonly quotaReader = new CodexQuotaReader();
   private readonly hiddenThreads = new HiddenThreadsManager();
   private cachedBinary: ResolvedBinary | null = null;
+  private binaryOverride: string | null = null;
+  private cachedDetect: { ts: number; installed: boolean; displayPath: string | null } | null = null;
   private eventSeq = 0;
 
   constructor(private readonly store: JobStore) {}
+
+  setBinaryOverride(binaryPath: string | null): void {
+    const next = binaryPath?.trim() || null;
+    if (next !== this.binaryOverride) {
+      this.binaryOverride = next;
+      this.cachedBinary = null;
+      this.cachedDetect = null;
+    }
+  }
 
   backfillExistingJobs(): void {
     let anyUpdated = false;
@@ -93,6 +105,16 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   resolveCodexBinary(): ResolvedBinary {
+    if (this.binaryOverride && fs.existsSync(this.binaryOverride)) {
+      const useShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(this.binaryOverride);
+      this.cachedBinary = {
+        command: this.binaryOverride,
+        useShell,
+        displayPath: this.binaryOverride,
+      };
+      return this.cachedBinary;
+    }
+
     if (this.cachedBinary && (this.cachedBinary.useShell || fs.existsSync(this.cachedBinary.command))) {
       return this.cachedBinary;
     }
@@ -204,16 +226,69 @@ export class CodexAdapter implements AgentAdapter {
     };
   }
 
-  getHealthSnapshot(guard: UsageGuardSettings, forceRefresh = false): AgentHealthSnapshot {
+  detectInstalled(forceRefresh = false): { installed: boolean; displayPath: string | null } {
+    const now = Date.now();
+    if (!forceRefresh && this.cachedDetect && now - this.cachedDetect.ts < 60_000) {
+      return { installed: this.cachedDetect.installed, displayPath: this.cachedDetect.displayPath };
+    }
+    const quick = detectBinaryOnDisk({
+      candidates: ['codex'],
+      envVar: 'CODEX_BIN',
+      customOverride: this.binaryOverride,
+    });
+    if (quick.installed) {
+      this.cachedDetect = { ts: now, installed: true, displayPath: quick.displayPath };
+      return { installed: true, displayPath: quick.displayPath };
+    }
+    if (this.cachedBinary && this.cachedBinary.displayPath !== 'codex' && fs.existsSync(this.cachedBinary.command)) {
+      this.cachedDetect = { ts: now, installed: true, displayPath: this.cachedBinary.displayPath };
+      return { installed: true, displayPath: this.cachedBinary.displayPath };
+    }
+    // Fast non-blocking check for OpenAI.Codex Windows Store app or existing ~/.codex installation
+    if (process.platform === 'win32') {
+      const localAppData = process.env.LOCALAPPDATA;
+      if (localAppData) {
+        const pkgRoot = path.join(localAppData, 'Packages');
+        try {
+          if (fs.existsSync(pkgRoot)) {
+            const hasCodexPkg = fs
+              .readdirSync(pkgRoot)
+              .some((d) => d.toLowerCase().startsWith('openai.codex_'));
+            if (hasCodexPkg) {
+              this.cachedDetect = { ts: now, installed: true, displayPath: 'OpenAI.Codex (AppX)' };
+              return { installed: true, displayPath: 'OpenAI.Codex (AppX)' };
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+    this.cachedDetect = { ts: now, installed: false, displayPath: null };
+    return { installed: false, displayPath: null };
+  }
+
+  getHealthSnapshot(
+    guard: UsageGuardSettings,
+    forceRefresh = false,
+    registered = true,
+  ): AgentHealthSnapshot {
     const models = this.configReader.readModelsState();
     const quota = this.readQuota(forceRefresh);
-    const binary = this.cachedBinary?.displayPath ?? null;
+    const det = this.detectInstalled(forceRefresh);
+    const installed = det.installed;
     return {
       id: this.id,
       displayName: this.displayName,
+      shortName: 'Codex',
+      vendor: 'OpenAI',
       kind: 'cli',
-      available: Boolean(binary || models.models.length > 0 || models.defaultModel),
-      binaryPath: binary,
+      registered,
+      installed,
+      available: registered && installed,
+      binaryPath: det.displayPath,
+      binaryOverride: this.binaryOverride,
+      cliCommandHint: 'codex exec --json',
       version: quota?.planType ?? null,
       modelCount: models.models.length,
       defaultModelLabel: models.defaultModel ?? 'Codex default',
@@ -221,6 +296,7 @@ export class CodexAdapter implements AgentAdapter {
       runningJobs: 0,
       completedJobs: 0,
       activeInRouting: false,
+      limitMode: 'codex-quota',
       limitStatus: this.checkUsageLimit(guard, forceRefresh),
       codexModels: models,
       codexQuota: quota,

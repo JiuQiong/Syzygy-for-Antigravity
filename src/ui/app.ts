@@ -4,38 +4,47 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 import { z } from 'zod';
-import type {
-  AgentId,
-  ApprovalPolicy,
-  BuiltInAgentId,
-  CommandRecord,
-  ComplexityLevel,
-  DashboardSnapshot,
-  DshModelInfo,
-  LimitExceededPolicy,
-  LocalAgentSession,
-  PermissionMode,
-  RateLimitWindow,
-  RouteTarget,
-  RoutingMode,
-  SyzygyJob,
-  SyzygySettings,
-  TelemetryPoint,
-  ToolCallRecord,
-  UiLanguage,
-  UsageTotals,
+import {
+  ALL_AGENT_IDS,
+  EXTERNAL_AGENT_IDS,
+  formatRouteTarget,
+  isGenericCliAgentId,
+  parseRouteTarget,
+  type AgentHealthSnapshot,
+  type AgentId,
+  type AgentModelPreference,
+  type ApprovalPolicy,
+  type BuiltInAgentId,
+  type CommandRecord,
+  type ComplexityLevel,
+  type DashboardSnapshot,
+  type DshModelInfo,
+  type ExternalAgentId,
+  type GenericCliAgentId,
+  type LimitExceededPolicy,
+  type LocalAgentSession,
+  type PermissionMode,
+  type RateLimitWindow,
+  type RouteTarget,
+  type RoutingMode,
+  type SyzygyJob,
+  type SyzygySettings,
+  type TelemetryPoint,
+  type ToolCallRecord,
+  type UiLanguage,
+  type UsageTotals,
 } from '../types.js';
 import { getStrings, type I18nStrings } from './i18n.js';
 
 type NavView = 'overview' | 'processes' | 'routing' | 'sessions';
 type DetailTab = 'commands' | 'tools' | 'performance' | 'timeline' | 'files';
-type MetricScope = 'job' | 'all' | 'antigravity' | 'codex' | 'dsh';
-type AgentFilter = 'all' | 'antigravity' | 'codex' | 'dsh';
+type MetricScope = 'job' | 'all' | BuiltInAgentId;
+type AgentFilter = 'all' | BuiltInAgentId;
 type StatusFilter = 'all' | 'running' | 'completed' | 'failed';
 type DispatchTab = 'smart' | 'single' | 'parallel' | 'blueprint';
 type SessionAgentTab = 'all' | 'codex' | 'dsh';
 
-const app = new App({ name: 'Syzygy', version: '1.0.0' }, {});
+const app = new App({ name: 'Syzygy', version: '2.0.0' }, {});
 
 const SYZYGY_EMBLEM_SVG = `
 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -73,11 +82,12 @@ let dispatchTab: DispatchTab = 'smart';
 let selectedBlueprintId = 'dual-review';
 
 let showHandoffPanelForJob: string | null = null;
-let handoffTarget: BuiltInAgentId = 'dsh';
+let handoffTarget: BuiltInAgentId = 'antigravity';
 let handoffPerm: PermissionMode = 'workspace-write';
 let handoffModel = '';
 let handoffEffort = '';
 let handoffInstruction = '';
+let editingPathAgent: ExternalAgentId | null = null;
 
 // DEFAULT COLLAPSED: execution details panel & individual command/tool cards stay closed until clicked!
 const expandedDetailJobs = new Set<string>();
@@ -103,7 +113,7 @@ const dispatchDraft = {
   title: '',
   prompt: '',
   complexity: 'high' as ComplexityLevel,
-  singleAgent: 'codex' as BuiltInAgentId,
+  singleAgent: 'antigravity' as BuiltInAgentId,
   permissionMode: 'read-only' as PermissionMode,
   approvalPolicy: 'never' as ApprovalPolicy,
   singleModel: '',
@@ -112,9 +122,8 @@ const dispatchDraft = {
   ephemeral: false,
   addDirs: '',
   bypassLimit: false,
-  parallelCodex: true,
-  parallelDsh: true,
-  parallelAgy: false,
+  parallelPrimary: 'antigravity' as BuiltInAgentId,
+  parallelSecondary: '' as BuiltInAgentId | '',
   blueprintTopic: '',
 };
 
@@ -164,30 +173,56 @@ interface BlueprintDef {
   }>;
 }
 
+function getRegisteredAgents(): BuiltInAgentId[] {
+  return snapshot?.registeredAgentIds?.length ? snapshot.registeredAgentIds : ['antigravity'];
+}
+
+function getDualReviewPair(): [BuiltInAgentId, BuiltInAgentId] {
+  const reg = getRegisteredAgents();
+  const ext = reg.filter((id) => id !== 'antigravity');
+  if (ext.length >= 2) return [ext[0], ext[1]];
+  if (ext.length === 1) return ['antigravity', ext[0]];
+  return ['antigravity', 'antigravity'];
+}
+
 const BLUEPRINTS: BlueprintDef[] = [
   {
     id: 'dual-review',
     titleZh: '双审模式 · Dual Review',
     titleEn: 'Dual Review',
-    badge: 'Codex + DSH',
-    descZh: '同时让 Codex 与 DeepSeek Harness 以只读模式独立审查同一目标，完成后进入并排对比。',
-    descEn: 'Run Codex and DeepSeek Harness concurrently in read-only mode to review the same target side-by-side.',
-    buildTasks: (topic) => [
-      {
-        title: `Codex Review · ${topic.slice(0, 28)}`,
-        prompt: `Perform a strict read-only code review focusing on architecture, edge cases, performance, and security risks:\n\n${topic}`,
-        agent: 'codex',
-        complexity: 'high',
-        permission_mode: 'read-only',
-      },
-      {
-        title: `DSH Review · ${topic.slice(0, 28)}`,
-        prompt: `Perform a strict read-only code review focusing on architecture, edge cases, performance, and security risks:\n\n${topic}`,
-        agent: 'dsh',
-        complexity: 'high',
-        permission_mode: 'read-only',
-      },
-    ],
+    badge: 'Dual Agents',
+    descZh: '同时让两个已注册 Agent 以只读模式独立审查同一目标，完成后进入并排对比。',
+    descEn: 'Run two registered agents concurrently in read-only mode to review the same target side-by-side.',
+    buildTasks: (topic) => {
+      const [a, b] = getDualReviewPair();
+      if (a === b) {
+        return [
+          {
+            title: `${agentShortLabel(a)} Review · ${topic.slice(0, 28)}`,
+            prompt: `Perform a strict read-only code review focusing on architecture, edge cases, performance, and security risks:\n\n${topic}`,
+            agent: a,
+            complexity: 'high',
+            permission_mode: 'read-only',
+          },
+        ];
+      }
+      return [
+        {
+          title: `${agentShortLabel(a)} Review · ${topic.slice(0, 28)}`,
+          prompt: `Perform a strict read-only code review focusing on architecture, edge cases, performance, and security risks:\n\n${topic}`,
+          agent: a,
+          complexity: 'high',
+          permission_mode: 'read-only',
+        },
+        {
+          title: `${agentShortLabel(b)} Review · ${topic.slice(0, 28)}`,
+          prompt: `Perform a strict read-only code review focusing on architecture, edge cases, performance, and security risks:\n\n${topic}`,
+          agent: b,
+          complexity: 'high',
+          permission_mode: 'read-only',
+        },
+      ];
+    },
   },
   {
     id: 'tri-synergy',
@@ -217,46 +252,57 @@ const BLUEPRINTS: BlueprintDef[] = [
     id: 'parallel-arena',
     titleZh: '双方案盲测 · Parallel Arena',
     titleEn: 'Parallel Arena',
-    badge: 'Codex vs DSH',
-    descZh: '将同一复杂设计或排障问题同时发给 Codex 与 DeepSeek Harness 各自独立给方案。',
-    descEn: 'Send the same complex design or debugging challenge to Codex and DeepSeek Harness independently.',
-    buildTasks: (topic) => [
-      {
-        title: `Plan A (Codex) · ${topic.slice(0, 24)}`,
-        prompt: `Independently propose a complete technical solution with trade-offs and step-by-step plan:\n\n${topic}`,
-        agent: 'codex',
-        complexity: 'high',
-        permission_mode: 'read-only',
-      },
-      {
-        title: `Plan B (DSH) · ${topic.slice(0, 24)}`,
-        prompt: `Independently propose a complete technical solution with trade-offs and step-by-step plan:\n\n${topic}`,
-        agent: 'dsh',
-        complexity: 'high',
-        permission_mode: 'read-only',
-      },
-    ],
+    badge: 'Arena',
+    descZh: '将同一复杂设计或排障问题同时发给两个已注册 Agent 各自独立给方案。',
+    descEn: 'Send the same complex design or debugging challenge to two registered agents independently.',
+    buildTasks: (topic) => {
+      const [a, b] = getDualReviewPair();
+      const tasks: Array<{
+        title: string;
+        prompt: string;
+        agent: RouteTarget;
+        complexity: ComplexityLevel;
+        permission_mode: PermissionMode;
+      }> = [
+        {
+          title: `Plan A (${agentShortLabel(a)}) · ${topic.slice(0, 24)}`,
+          prompt: `Independently propose a complete technical solution with trade-offs and step-by-step plan:\n\n${topic}`,
+          agent: a,
+          complexity: 'high',
+          permission_mode: 'read-only',
+        },
+      ];
+      if (b !== a) {
+        tasks.push({
+          title: `Plan B (${agentShortLabel(b)}) · ${topic.slice(0, 24)}`,
+          prompt: `Independently propose a complete technical solution with trade-offs and step-by-step plan:\n\n${topic}`,
+          agent: b,
+          complexity: 'high',
+          permission_mode: 'read-only',
+        });
+      }
+      return tasks;
+    },
   },
   {
-    id: 'worktree-parallel',
-    titleZh: '多模块隔离施工 · Worktree',
-    titleEn: 'Isolated Worktree Build',
-    badge: 'Worktree',
-    descZh: 'Codex 开启 Git Worktree 隔离实现代码改动，DeepSeek Harness 并行输出验收与文档方案。',
-    descEn: 'Codex edits safely inside a Git worktree while DeepSeek Harness prepares verification plans in parallel.',
-    buildTasks: (topic) => [
+    id: 'medium-sprint',
+    titleZh: '折中联调 · Medium Sprint',
+    titleEn: 'Medium Balanced Sprint',
+    badge: 'Medium + Low',
+    descZh: '使用 MEDIUM 路由完成核心功能实现，同时用 LOW 路由生成单测与回归检查清单。',
+    descEn: 'Use MEDIUM route for balanced feature implementation while LOW route prepares tests and regression checks.',
+    buildTasks: (topic, _cwd, settings) => [
       {
-        title: `Codex Worktree · ${topic.slice(0, 22)}`,
-        prompt: `Implement the requested changes cleanly inside an isolated Git worktree and run checks:\n\n${topic}`,
-        agent: 'codex',
-        complexity: 'high',
-        permission_mode: 'workspace-write',
-        worktree: true,
+        title: `MEDIUM Build · ${topic.slice(0, 22)}`,
+        prompt: `[MEDIUM] Implement the requested multi-file feature/refactor cleanly:\n\n${topic}`,
+        agent: settings.complexityRoutes.medium.target,
+        complexity: 'medium',
+        permission_mode: settings.complexityRoutes.medium.permissionMode,
       },
       {
-        title: `DSH Verification Plan · ${topic.slice(0, 22)}`,
-        prompt: `Without modifying workspace files, prepare a regression checklist and documentation update plan for:\n\n${topic}`,
-        agent: 'dsh',
+        title: `LOW Verification · ${topic.slice(0, 22)}`,
+        prompt: `[LOW] Without modifying source files, prepare a regression checklist and test plan for:\n\n${topic}`,
+        agent: settings.complexityRoutes.low.target,
         complexity: 'low',
         permission_mode: 'read-only',
       },
@@ -354,44 +400,61 @@ function fmtBytes(bytes: number): string {
   return `${bytes} B`;
 }
 
+const AGENT_SHORT_MAP: Record<string, string> = {
+  antigravity: 'AGY',
+  codex: 'Codex',
+  dsh: 'DSH',
+  opencode: 'OpenCode',
+  'grok-build': 'Grok',
+  'muse-code': 'Muse',
+  zocode: 'ZCode',
+  'kimi-work': 'Kimi',
+  qoder: 'Qoder',
+  hermes: 'Hermes',
+  cursor: 'Cursor',
+  'minimax-code': 'MiniMax',
+};
+
+const AGENT_FULL_MAP: Record<string, string> = {
+  antigravity: 'Antigravity',
+  codex: 'Codex',
+  dsh: 'DeepSeek Harness',
+  opencode: 'OpenCode',
+  'grok-build': 'Grok Build',
+  'muse-code': 'Muse Code',
+  zocode: 'ZCode',
+  'kimi-work': 'Kimi Work',
+  qoder: 'Qoder',
+  hermes: 'Hermes',
+  cursor: 'Cursor',
+  'minimax-code': 'MiniMax Code',
+};
+
 function agentShortLabel(agentId: AgentId): string {
-  if (agentId === 'antigravity') return 'AGY';
-  if (agentId === 'codex') return 'Codex';
-  if (agentId === 'dsh') return 'DSH';
-  return String(agentId).toUpperCase();
+  const fromSnap = snapshot?.agents?.[agentId as BuiltInAgentId]?.shortName;
+  if (fromSnap) return fromSnap;
+  return AGENT_SHORT_MAP[agentId] ?? String(agentId).toUpperCase();
 }
 
 function agentFullLabel(agentId: AgentId): string {
-  if (agentId === 'antigravity') return 'Antigravity';
-  if (agentId === 'codex') return 'Codex';
-  if (agentId === 'dsh') return 'DeepSeek Harness';
-  return String(agentId);
+  const fromSnap = snapshot?.agents?.[agentId as BuiltInAgentId]?.displayName;
+  if (fromSnap) return fromSnap;
+  return AGENT_FULL_MAP[agentId] ?? String(agentId);
 }
 
 function routeTargetLabel(t: RouteTarget): string {
   const parallel = uiLang === 'en' ? 'Parallel' : '并行';
-  switch (t) {
-    case 'antigravity':
-      return 'Antigravity';
-    case 'codex':
-      return 'Codex';
-    case 'dsh':
-      return 'DeepSeek Harness';
-    case 'codex+dsh':
-      return `Codex + DeepSeek Harness (${parallel})`;
-    case 'antigravity+codex':
-      return `Antigravity + Codex (${parallel})`;
-    case 'antigravity+dsh':
-      return `Antigravity + DeepSeek Harness (${parallel})`;
-    default:
-      return t;
-  }
+  const agents = parseRouteTarget(t);
+  if (agents.length === 1) return agentFullLabel(agents[0]);
+  return `${agentFullLabel(agents[0])} + ${agentFullLabel(agents[1])} (${parallel})`;
+}
+
+function routeTargetShort(t: RouteTarget): string {
+  return parseRouteTarget(t).map(agentShortLabel).join('+');
 }
 
 function expandTargetAgents(t: RouteTarget): BuiltInAgentId[] {
-  return t.split('+').filter((x): x is BuiltInAgentId =>
-    x === 'antigravity' || x === 'codex' || x === 'dsh',
-  );
+  return parseRouteTarget(t);
 }
 
 function statusLabel(status: string): string {
@@ -546,7 +609,10 @@ function getSupportedReasoningLevels(agentId: BuiltInAgentId, modelValue: string
       : list.find((m) => m.isDefault);
     return found?.supportedReasoningLevels ?? [];
   }
-  return [];
+  const gm = snapshot.agents[agentId]?.genericModels;
+  const list = gm?.models ?? [];
+  const found = modelValue ? list.find((m) => m.id === modelValue) : list[0];
+  return found?.supportedReasoningLevels ?? [];
 }
 
 function buildModelOptionsForAgent(agentId: BuiltInAgentId, selectedVal: string): string {
@@ -573,29 +639,41 @@ function buildModelOptionsForAgent(agentId: BuiltInAgentId, selectedVal: string)
       .join('');
     return `<option value="" ${selectedVal === '' ? 'selected' : ''}>${esc(defText)}</option>${opts}`;
   }
-  const dm = snapshot?.agents.dsh.dshModels;
-  const models = dm?.models ?? [];
-  const defText = dm ? `${s.labelDefault} (${dm.defaultProvider}/${dm.defaultModel})` : s.labelDefault;
-  const byProv = new Map<string, DshModelInfo[]>();
-  for (const m of models) {
-    const arr = byProv.get(m.provider) ?? [];
-    arr.push(m);
-    byProv.set(m.provider, arr);
+  if (agentId === 'dsh') {
+    const dm = snapshot?.agents.dsh.dshModels;
+    const models = dm?.models ?? [];
+    const defText = dm ? `${s.labelDefault} (${dm.defaultProvider}/${dm.defaultModel})` : s.labelDefault;
+    const byProv = new Map<string, DshModelInfo[]>();
+    for (const m of models) {
+      const arr = byProv.get(m.provider) ?? [];
+      arr.push(m);
+      byProv.set(m.provider, arr);
+    }
+    const groups = Array.from(byProv.entries())
+      .map(([prov, list]) => {
+        const label = list[0]?.providerLabel || prov;
+        const opts = list
+          .map((m) => {
+            const val = `${m.provider}::${m.model}`;
+            const text = m.displayName !== m.model ? `${m.displayName} (${m.model})` : m.model;
+            return `<option value="${esc(val)}" ${selectedVal === val ? 'selected' : ''}>${esc(text)}</option>`;
+          })
+          .join('');
+        return `<optgroup label="${esc(label)}">${opts}</optgroup>`;
+      })
+      .join('');
+    return `<option value="" ${selectedVal === '' ? 'selected' : ''}>${esc(defText)}</option>${groups}`;
   }
-  const groups = Array.from(byProv.entries())
-    .map(([prov, list]) => {
-      const label = list[0]?.providerLabel || prov;
-      const opts = list
-        .map((m) => {
-          const val = `${m.provider}::${m.model}`;
-          const text = m.displayName !== m.model ? `${m.displayName} (${m.model})` : m.model;
-          return `<option value="${esc(val)}" ${selectedVal === val ? 'selected' : ''}>${esc(text)}</option>`;
-        })
-        .join('');
-      return `<optgroup label="${esc(label)}">${opts}</optgroup>`;
-    })
+  const gm = snapshot?.agents[agentId]?.genericModels;
+  const models = gm?.models ?? [];
+  const defText = gm?.defaultModel ? `${s.labelDefault} (${gm.defaultModel})` : s.labelDefault;
+  const opts = models
+    .map(
+      (m) =>
+        `<option value="${esc(m.id)}" ${selectedVal === m.id ? 'selected' : ''}>${esc(m.displayName !== m.id ? `${m.displayName} (${m.id})` : m.id)}</option>`,
+    )
     .join('');
-  return `<option value="" ${selectedVal === '' ? 'selected' : ''}>${esc(defText)}</option>${groups}`;
+  return `<option value="" ${selectedVal === '' ? 'selected' : ''}>${esc(defText)}</option>${opts}`;
 }
 
 function formatEffortLabel(level: string): string {
@@ -858,6 +936,15 @@ function mountShell(): void {
       renderKpis();
     }
   });
+
+  stripEl.addEventListener('change', (e) => {
+    const el = e.target as HTMLSelectElement;
+    if (el.id === 'strip-scope-agent') {
+      metricScope = (el.value || 'all') as MetricScope;
+      renderTelemetryStrip();
+      renderKpis();
+    }
+  });
 }
 
 function renderAll(): void {
@@ -929,7 +1016,8 @@ function renderNav(): void {
     )
     .join('');
 
-  railMetaEl.innerHTML = `<span>AGY · Codex · DSH</span><span>v1.0</span>`;
+  const regCount = snapshot?.registeredAgentIds?.length ?? 1;
+  railMetaEl.innerHTML = `<span>${regCount}/${ALL_AGENT_IDS.length} Agents</span><span>v2.0</span>`;
 }
 
 function renderTopbar(): void {
@@ -975,12 +1063,36 @@ function renderTelemetryStrip(): void {
 
   const routeBadge =
     s.routingMode === 'fixed'
-      ? `${t.routeFixedPrefix}${agentFullLabel(s.defaultAgent)}`
-      : `H→${s.complexityRoutes.high.target} · L→${s.complexityRoutes.low.target}`;
+      ? `${t.routeFixedPrefix}${routeTargetShort(s.defaultAgent)}`
+      : `H→${routeTargetShort(s.complexityRoutes.high.target)} · M→${routeTargetShort(s.complexityRoutes.medium.target)} · L→${routeTargetShort(s.complexityRoutes.low.target)}`;
 
   const guardPill = s.usageGuard.enabled
     ? `<button type="button" class="badge rose" style="border:none;cursor:pointer" data-strip-action="toggle-guard">${esc(t.limitOn)} (${esc(s.usageGuard.onLimitExceeded)})</button>`
     : `<button type="button" class="badge" style="border:none;cursor:pointer" data-strip-action="toggle-guard">${esc(t.limitOff)}</button>`;
+
+  const regExt = getRegisteredAgents().filter((id) => id !== 'antigravity');
+  let agentScopeControls = '';
+  if (regExt.length <= 3) {
+    agentScopeControls = regExt
+      .map(
+        (id) =>
+          `<button type="button" data-strip-action="scope-${esc(id)}" class="${metricScope === id ? 'active' : ''}">${esc(agentShortLabel(id))}</button>`,
+      )
+      .join('');
+  }
+
+  const extraScopeSelect =
+    regExt.length > 3
+      ? `<select id="strip-scope-agent" class="select scope-select" aria-label="Agent Scope">
+           <option value="all" ${metricScope === 'job' || metricScope === 'all' ? 'selected' : ''}>${esc(t.filterAllAgents)}</option>
+           ${regExt
+             .map(
+               (id) =>
+                 `<option value="${esc(id)}" ${metricScope === id ? 'selected' : ''}>${esc(agentFullLabel(id))}</option>`,
+             )
+             .join('')}
+         </select>`
+      : '';
 
   stripEl.innerHTML = `
     <div class="telemetry-strip">
@@ -994,9 +1106,9 @@ function renderTelemetryStrip(): void {
         <div class="seg" role="tablist" aria-label="Scope">
           <button type="button" data-strip-action="scope-job" class="${metricScope === 'job' ? 'active' : ''}">${esc(t.scopeCurrent)}</button>
           <button type="button" data-strip-action="scope-all" class="${metricScope === 'all' ? 'active' : ''}">${esc(t.scopeAll)}</button>
-          <button type="button" data-strip-action="scope-codex" class="${metricScope === 'codex' ? 'active' : ''}">Codex</button>
-          <button type="button" data-strip-action="scope-dsh" class="${metricScope === 'dsh' ? 'active' : ''}">DSH</button>
+          ${agentScopeControls}
         </div>
+        ${extraScopeSelect}
         <button type="button" data-strip-action="toggle-dispatch" class="btn btn-primary btn-sm">
           ${esc(showDispatchDrawer ? t.btnCloseDispatch : t.btnNewDispatch)}
         </button>
@@ -1051,8 +1163,15 @@ function renderCodexQuotaRow(win: RateLimitWindow, now: number): string {
   `;
 }
 
-function renderAgentStatePill(runningJobs: number, activeInRouting: boolean): string {
+function renderAgentStatePill(
+  runningJobs: number,
+  activeInRouting: boolean,
+  available = true,
+): string {
   const t = T();
+  if (!available) {
+    return `<span class="state-pill"><span class="state-dot"></span>${esc(t.agentStateOffline)}</span>`;
+  }
   if (runningJobs > 0) {
     return `<span class="state-pill working"><span class="state-dot"></span>${esc(t.agentStateWorking)} · ${runningJobs}</span>`;
   }
@@ -1062,6 +1181,45 @@ function renderAgentStatePill(runningJobs: number, activeInRouting: boolean): st
   return `<span class="state-pill"><span class="state-dot"></span>${esc(t.agentStateIdle)}</span>`;
 }
 
+function renderGenericCliFleetCard(ag: AgentHealthSnapshot, s: SyzygySettings): string {
+  const t = T();
+  const u = ag.genericUsage;
+  const lim = isGenericCliAgentId(ag.id) ? s.usageGuard.cliAgents?.[ag.id] : undefined;
+  const jobsCap = lim?.maxDailyJobs;
+  const jobsPct = jobsCap && jobsCap > 0 && u ? Math.min(100, (u.todayJobs / jobsCap) * 100) : null;
+
+  return `
+    <div class="agent-status-card ${ag.runningJobs > 0 ? 'working' : ''}">
+      <div class="agent-card-head">
+        <span class="agent-card-title">
+          <span class="badge agent-${esc(ag.id)}">${esc(ag.shortName)}</span>
+          <span>${esc(ag.displayName)}</span>
+        </span>
+        ${renderAgentStatePill(ag.runningJobs, ag.activeInRouting, ag.available)}
+      </div>
+      <div class="dsh-metric-grid">
+        <div class="dsh-metric-box">
+          <span class="dsh-metric-label">${esc(t.cliTodayJobs)}</span>
+          <span class="dsh-metric-val">${u ? fmtNum(u.todayJobs) : '0'}</span>
+        </div>
+        <div class="dsh-metric-box">
+          <span class="dsh-metric-label">${esc(t.cliTodayTok)}</span>
+          <span class="dsh-metric-val">${u ? fmtCompact(u.todayTokens) : '0'}</span>
+        </div>
+        <div class="dsh-metric-box">
+          <span class="dsh-metric-label">${esc(u && u.todayCostUsd > 0 ? t.cliTodayCost : t.cliMonthJobs)}</span>
+          <span class="dsh-metric-val">${u && u.todayCostUsd > 0 ? `$${u.todayCostUsd.toFixed(2)}` : fmtNum(u?.monthJobs ?? 0)}</span>
+        </div>
+      </div>
+      ${
+        jobsPct !== null
+          ? `<div class="quota-meter"><div class="quota-fill ${jobsPct >= 90 ? 'danger' : jobsPct >= 65 ? 'warn' : 'cyan'}" style="width:${jobsPct.toFixed(1)}%"></div></div>`
+          : ''
+      }
+    </div>
+  `;
+}
+
 function renderAgentFleetPanel(): void {
   if (!snapshot) {
     fleetEl.innerHTML = '';
@@ -1069,108 +1227,112 @@ function renderAgentFleetPanel(): void {
   }
   const t = T();
   const now = snapshot.serverTime;
-  const agy = snapshot.agents.antigravity;
-  const cx = snapshot.agents.codex;
-  const dsh = snapshot.agents.dsh;
   const s = snapshot.settings;
+  const registeredIds = getRegisteredAgents();
+  const cards: string[] = [];
 
-  // Antigravity card
-  const agyModel =
-    s.defaultAntigravityModel ||
-    s.complexityRoutes.high.antigravityModel ||
-    s.complexityRoutes.low.antigravityModel ||
-    t.labelHostDefault;
-  const agyCard = `
-    <div class="agent-status-card ${agy.runningJobs > 0 ? 'working' : ''}">
-      <div class="agent-card-head">
-        <span class="agent-card-title">
-          <span class="badge agent-antigravity">AGY</span>
-          <span>Antigravity</span>
-        </span>
-        ${renderAgentStatePill(agy.runningJobs, agy.activeInRouting)}
-      </div>
-      <div class="quota-row">
-        <div class="quota-row-head">
-          <span class="quota-row-name">${esc(t.labelModel)}</span>
-          <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-secondary)">${esc(agyModel)}</span>
+  for (const id of registeredIds) {
+    const ag = snapshot.agents[id];
+    if (!ag) continue;
+
+    if (id === 'antigravity') {
+      const agyModel =
+        s.defaultAgentModels?.antigravity?.model ||
+        s.defaultAntigravityModel ||
+        s.complexityRoutes.high.antigravityModel ||
+        s.complexityRoutes.medium.antigravityModel ||
+        s.complexityRoutes.low.antigravityModel ||
+        t.labelHostDefault;
+      cards.push(`
+        <div class="agent-status-card ${ag.runningJobs > 0 ? 'working' : ''}">
+          <div class="agent-card-head">
+            <span class="agent-card-title">
+              <span class="badge agent-antigravity">AGY</span>
+              <span>Antigravity</span>
+            </span>
+            ${renderAgentStatePill(ag.runningJobs, ag.activeInRouting, true)}
+          </div>
+          <div class="quota-row">
+            <div class="quota-row-head">
+              <span class="quota-row-name">${esc(t.labelModel)}</span>
+              <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-secondary)">${esc(agyModel)}</span>
+            </div>
+            <div class="quota-row-sub">
+              <span>${esc(t.agyHostManaged)}</span>
+              <span>${esc(t.agyCompletedJobs)} ${ag.completedJobs}</span>
+            </div>
+          </div>
         </div>
-        <div class="quota-row-sub">
-          <span>${esc(t.agyHostManaged)}</span>
-          <span>${esc(t.agyCompletedJobs)} ${agy.completedJobs}</span>
+      `);
+    } else if (id === 'codex') {
+      const q = ag.codexQuota;
+      const cxBody =
+        q && (q.primary || q.secondary)
+          ? `<div class="quota-stack">
+               ${q.primary ? renderCodexQuotaRow(q.primary, now) : ''}
+               ${q.secondary ? renderCodexQuotaRow(q.secondary, now) : ''}
+             </div>`
+          : `<div class="quota-row"><div class="quota-row-sub"><span>${esc(t.quotaNoSnapshot)}</span></div></div>`;
+      cards.push(`
+        <div class="agent-status-card ${ag.runningJobs > 0 ? 'working' : ''}">
+          <div class="agent-card-head">
+            <span class="agent-card-title">
+              <span class="badge agent-codex">Codex</span>
+              ${q?.planType ? `<span class="badge">${esc(q.planType.toUpperCase())}</span>` : ''}
+            </span>
+            ${renderAgentStatePill(ag.runningJobs, ag.activeInRouting, ag.available)}
+          </div>
+          ${cxBody}
         </div>
-      </div>
-    </div>
-  `;
-
-  // Codex card (inspired by original codex-monitor dual-window progress bars)
-  const q = cx.codexQuota;
-  const cxBody =
-    q && (q.primary || q.secondary)
-      ? `<div class="quota-stack">
-           ${q.primary ? renderCodexQuotaRow(q.primary, now) : ''}
-           ${q.secondary ? renderCodexQuotaRow(q.secondary, now) : ''}
-         </div>`
-      : `<div class="quota-row"><div class="quota-row-sub"><span>${esc(t.quotaNoSnapshot)}</span></div></div>`;
-
-  const cxCard = `
-    <div class="agent-status-card ${cx.runningJobs > 0 ? 'working' : ''}">
-      <div class="agent-card-head">
-        <span class="agent-card-title">
-          <span class="badge agent-codex">Codex</span>
-          ${q?.planType ? `<span class="badge">${esc(q.planType.toUpperCase())}</span>` : ''}
-        </span>
-        ${renderAgentStatePill(cx.runningJobs, cx.activeInRouting)}
-      </div>
-      ${cxBody}
-    </div>
-  `;
-
-  // DeepSeek Harness card
-  const du = dsh.dshUsage;
-  const bal = du?.balances?.[0];
-  const cur = bal?.currency ? `${bal.currency} ` : '';
-  const dayCap = s.usageGuard.dsh.maxDailyCost;
-  const dayPct =
-    dayCap && dayCap > 0 && du ? Math.min(100, (du.todayCost / dayCap) * 100) : null;
-
-  const dshBody = du
-    ? `
-      <div class="dsh-metric-grid">
-        <div class="dsh-metric-box">
-          <span class="dsh-metric-label">${esc(t.dshBalance)}</span>
-          <span class="dsh-metric-val" style="color:var(--argus-emerald)">${bal?.totalBalance ? esc(`${cur}${bal.totalBalance}`) : '—'}</span>
+      `);
+    } else if (id === 'dsh') {
+      const du = ag.dshUsage;
+      const bal = du?.balances?.[0];
+      const cur = bal?.currency ? `${bal.currency} ` : '';
+      const dayCap = s.usageGuard.dsh.maxDailyCost;
+      const dayPct =
+        dayCap && dayCap > 0 && du ? Math.min(100, (du.todayCost / dayCap) * 100) : null;
+      const dshBody = du
+        ? `
+          <div class="dsh-metric-grid">
+            <div class="dsh-metric-box">
+              <span class="dsh-metric-label">${esc(t.dshBalance)}</span>
+              <span class="dsh-metric-val" style="color:var(--argus-emerald)">${bal?.totalBalance ? esc(`${cur}${bal.totalBalance}`) : '—'}</span>
+            </div>
+            <div class="dsh-metric-box">
+              <span class="dsh-metric-label">${esc(t.dshToday)}</span>
+              <span class="dsh-metric-val">${esc(`${cur}${du.todayCost.toFixed(2)}`)}</span>
+            </div>
+            <div class="dsh-metric-box">
+              <span class="dsh-metric-label">${esc(t.dshMonth)}</span>
+              <span class="dsh-metric-val">${esc(`${cur}${du.monthCost.toFixed(2)}`)}</span>
+            </div>
+          </div>
+          ${
+            dayPct !== null
+              ? `<div class="quota-meter"><div class="quota-fill ${dayPct >= 90 ? 'danger' : dayPct >= 65 ? 'warn' : 'cyan'}" style="width:${dayPct.toFixed(1)}%"></div></div>`
+              : ''
+          }
+        `
+        : `<div class="quota-row"><div class="quota-row-sub"><span>${esc(t.dshNoUsage)}</span></div></div>`;
+      cards.push(`
+        <div class="agent-status-card ${ag.runningJobs > 0 ? 'working' : ''}">
+          <div class="agent-card-head">
+            <span class="agent-card-title">
+              <span class="badge agent-dsh">DSH</span>
+              <span>DeepSeek Harness</span>
+            </span>
+            ${renderAgentStatePill(ag.runningJobs, ag.activeInRouting, ag.available)}
+          </div>
+          ${dshBody}
         </div>
-        <div class="dsh-metric-box">
-          <span class="dsh-metric-label">${esc(t.dshToday)}</span>
-          <span class="dsh-metric-val">${esc(`${cur}${du.todayCost.toFixed(2)}`)}</span>
-        </div>
-        <div class="dsh-metric-box">
-          <span class="dsh-metric-label">${esc(t.dshMonth)}</span>
-          <span class="dsh-metric-val">${esc(`${cur}${du.monthCost.toFixed(2)}`)}</span>
-        </div>
-      </div>
-      ${
-        dayPct !== null
-          ? `<div class="quota-meter"><div class="quota-fill ${dayPct >= 90 ? 'danger' : dayPct >= 65 ? 'warn' : 'cyan'}" style="width:${dayPct.toFixed(1)}%"></div></div>`
-          : ''
-      }
-    `
-    : `<div class="quota-row"><div class="quota-row-sub"><span>${esc(t.dshNoUsage)}</span></div></div>`;
+      `);
+    } else {
+      cards.push(renderGenericCliFleetCard(ag, s));
+    }
+  }
 
-  const dshCard = `
-    <div class="agent-status-card ${dsh.runningJobs > 0 ? 'working' : ''}">
-      <div class="agent-card-head">
-        <span class="agent-card-title">
-          <span class="badge agent-dsh">DSH</span>
-          <span>DeepSeek Harness</span>
-        </span>
-        ${renderAgentStatePill(dsh.runningJobs, dsh.activeInRouting)}
-      </div>
-      ${dshBody}
-    </div>
-  `;
-
-  fleetEl.innerHTML = `<div class="agent-fleet-grid">${agyCard}${cxCard}${dshCard}</div>`;
+  fleetEl.innerHTML = `<div class="agent-fleet-grid">${cards.join('')}</div>`;
 }
 
 function renderKpis(): void {
@@ -1182,13 +1344,9 @@ function renderKpis(): void {
   const job = snapshot.selectedJob;
   const useJob = metricScope === 'job' && job !== null;
   const metrics =
-    metricScope === 'codex'
-      ? snapshot.byAgent.codex
-      : metricScope === 'dsh'
-        ? snapshot.byAgent.dsh
-        : metricScope === 'antigravity'
-          ? snapshot.byAgent.antigravity
-          : snapshot.global;
+    metricScope === 'all' || metricScope === 'job'
+      ? snapshot.global
+      : snapshot.byAgent[metricScope] ?? snapshot.global;
 
   const usage: UsageTotals = useJob ? job.usage : metrics.usage;
   const scopeTag = useJob
@@ -1286,6 +1444,21 @@ function renderDrawer(): void {
 
   const t = T();
   const s = snapshot.settings;
+  const regAgents = getRegisteredAgents();
+  if (!regAgents.includes(dispatchDraft.singleAgent)) {
+    dispatchDraft.singleAgent = regAgents[0] ?? 'antigravity';
+  }
+  if (!regAgents.includes(dispatchDraft.parallelPrimary)) {
+    dispatchDraft.parallelPrimary = regAgents[0] ?? 'antigravity';
+  }
+  if (
+    dispatchDraft.parallelSecondary &&
+    (!regAgents.includes(dispatchDraft.parallelSecondary) ||
+      dispatchDraft.parallelSecondary === dispatchDraft.parallelPrimary)
+  ) {
+    dispatchDraft.parallelSecondary = '';
+  }
+
   let bodyHtml = '';
 
   if (dispatchTab === 'smart') {
@@ -1303,6 +1476,7 @@ function renderDrawer(): void {
           <label for="f-comp">${esc(t.labelComplexity)}</label>
           <select id="f-comp" class="select">
             <option value="high" ${dispatchDraft.complexity === 'high' ? 'selected' : ''}>${esc(t.dispatchHighOpt)}</option>
+            <option value="medium" ${dispatchDraft.complexity === 'medium' ? 'selected' : ''}>${esc(t.dispatchMediumOpt)}</option>
             <option value="low" ${dispatchDraft.complexity === 'low' ? 'selected' : ''}>${esc(t.dispatchLowOpt)}</option>
           </select>
         </div>
@@ -1330,9 +1504,12 @@ function renderDrawer(): void {
         <div class="field">
           <label for="f-single-agent">${esc(t.dispatchTargetAgent)}</label>
           <select id="f-single-agent" class="select">
-            <option value="antigravity" ${ag === 'antigravity' ? 'selected' : ''}>Antigravity</option>
-            <option value="codex" ${ag === 'codex' ? 'selected' : ''}>Codex</option>
-            <option value="dsh" ${ag === 'dsh' ? 'selected' : ''}>DeepSeek Harness</option>
+            ${regAgents
+              .map(
+                (id) =>
+                  `<option value="${esc(id)}" ${ag === id ? 'selected' : ''}>${esc(agentFullLabel(id))}</option>`,
+              )
+              .join('')}
           </select>
         </div>
         <div class="field">
@@ -1361,9 +1538,13 @@ function renderDrawer(): void {
                <label class="check-pill"><input type="checkbox" id="f-worktree" ${dispatchDraft.worktree ? 'checked' : ''}/> Git Worktree</label>
                <label class="check-pill"><input type="checkbox" id="f-ephemeral" ${dispatchDraft.ephemeral ? 'checked' : ''}/> Ephemeral</label>
              </div>`
-          : ag === 'dsh'
-            ? `<div class="field"><label for="f-add-dirs">${esc(t.labelAddDirs)}</label><input id="f-add-dirs" class="input" value="${esc(dispatchDraft.addDirs)}"/></div>`
-            : ''
+          : ag === 'hermes'
+            ? `<div class="check-row">
+                 <label class="check-pill"><input type="checkbox" id="f-worktree" ${dispatchDraft.worktree ? 'checked' : ''}/> Git Worktree</label>
+               </div>`
+            : ag === 'dsh'
+              ? `<div class="field"><label for="f-add-dirs">${esc(t.labelAddDirs)}</label><input id="f-add-dirs" class="input" value="${esc(dispatchDraft.addDirs)}"/></div>`
+              : ''
       }
       <div class="field">
         <label for="f-prompt">${esc(t.labelPrompt)}</label>
@@ -1371,6 +1552,10 @@ function renderDrawer(): void {
       </div>
     `;
   } else if (dispatchTab === 'parallel') {
+    const p1 = dispatchDraft.parallelPrimary;
+    const p2 = dispatchDraft.parallelSecondary;
+    const secondaryOpts = regAgents.filter((id) => id !== p1);
+    const hasWorktreeCapable = p1 === 'codex' || p2 === 'codex' || p1 === 'hermes' || p2 === 'hermes';
     bodyHtml = `
       <div class="form-grid">
         <div class="field">
@@ -1385,12 +1570,36 @@ function renderDrawer(): void {
           </select>
         </div>
       </div>
-      <div class="check-row">
-        <label class="check-pill"><input type="checkbox" id="f-par-codex" ${dispatchDraft.parallelCodex ? 'checked' : ''}/> Codex</label>
-        <label class="check-pill"><input type="checkbox" id="f-par-dsh" ${dispatchDraft.parallelDsh ? 'checked' : ''}/> DeepSeek Harness</label>
-        <label class="check-pill"><input type="checkbox" id="f-par-agy" ${dispatchDraft.parallelAgy ? 'checked' : ''}/> Antigravity</label>
-        <label class="check-pill"><input type="checkbox" id="f-worktree" ${dispatchDraft.worktree ? 'checked' : ''}/> Codex Worktree</label>
+      <div class="dual-agent-row">
+        <div class="field">
+          <label for="f-par-1">${esc(t.settingsPrimaryAgent)}</label>
+          <select id="f-par-1" class="select">
+            ${regAgents
+              .map(
+                (id) =>
+                  `<option value="${esc(id)}" ${p1 === id ? 'selected' : ''}>${esc(agentFullLabel(id))}</option>`,
+              )
+              .join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label for="f-par-2">${esc(t.settingsSecondaryAgent)}</label>
+          <select id="f-par-2" class="select">
+            <option value="" ${p2 === '' ? 'selected' : ''}>${esc(t.settingsSecondaryNone)}</option>
+            ${secondaryOpts
+              .map(
+                (id) =>
+                  `<option value="${esc(id)}" ${p2 === id ? 'selected' : ''}>${esc(agentFullLabel(id))}</option>`,
+              )
+              .join('')}
+          </select>
+        </div>
       </div>
+      ${
+        hasWorktreeCapable
+          ? `<div class="check-row"><label class="check-pill"><input type="checkbox" id="f-worktree" ${dispatchDraft.worktree ? 'checked' : ''}/> Git Worktree</label></div>`
+          : ''
+      }
       <div class="field">
         <label for="f-prompt">${esc(t.labelPrompt)}</label>
         <textarea id="f-prompt" class="textarea">${esc(dispatchDraft.prompt)}</textarea>
@@ -1494,14 +1703,16 @@ function renderDrawer(): void {
   (document.getElementById('f-add-dirs') as HTMLInputElement | null)?.addEventListener('input', (e) => {
     dispatchDraft.addDirs = (e.target as HTMLInputElement).value;
   });
-  (document.getElementById('f-par-codex') as HTMLInputElement | null)?.addEventListener('change', (e) => {
-    dispatchDraft.parallelCodex = (e.target as HTMLInputElement).checked;
+  (document.getElementById('f-par-1') as HTMLSelectElement | null)?.addEventListener('change', (e) => {
+    dispatchDraft.parallelPrimary = (e.target as HTMLSelectElement).value as BuiltInAgentId;
+    if (dispatchDraft.parallelSecondary === dispatchDraft.parallelPrimary) {
+      dispatchDraft.parallelSecondary = '';
+    }
+    renderDrawer();
   });
-  (document.getElementById('f-par-dsh') as HTMLInputElement | null)?.addEventListener('change', (e) => {
-    dispatchDraft.parallelDsh = (e.target as HTMLInputElement).checked;
-  });
-  (document.getElementById('f-par-agy') as HTMLInputElement | null)?.addEventListener('change', (e) => {
-    dispatchDraft.parallelAgy = (e.target as HTMLInputElement).checked;
+  (document.getElementById('f-par-2') as HTMLSelectElement | null)?.addEventListener('change', (e) => {
+    dispatchDraft.parallelSecondary = (e.target as HTMLSelectElement).value as BuiltInAgentId | '';
+    renderDrawer();
   });
   (document.getElementById('f-prompt') as HTMLTextAreaElement | null)?.addEventListener('input', (e) => {
     dispatchDraft.prompt = (e.target as HTMLTextAreaElement).value;
@@ -1623,7 +1834,8 @@ function mountOverviewLayout(): void {
       void handleCancelJob(job.id);
     } else if (act === 'toggle-handoff') {
       showHandoffPanelForJob = showHandoffPanelForJob === job.id ? null : job.id;
-      handoffTarget = job.agentId === 'codex' ? 'dsh' : job.agentId === 'dsh' ? 'codex' : 'dsh';
+      const reg = getRegisteredAgents();
+      handoffTarget = reg.find((id) => id !== job.agentId) ?? reg[0] ?? 'antigravity';
       handoffModel = '';
       handoffEffort = '';
       handoffInstruction = '';
@@ -1733,14 +1945,22 @@ function renderOverviewView(): void {
   renderResumeBar();
 }
 
+function getFilterableAgentIds(): BuiltInAgentId[] {
+  const set = new Set<BuiltInAgentId>(getRegisteredAgents());
+  for (const j of snapshot?.jobs ?? []) {
+    if (ALL_AGENT_IDS.includes(j.agentId as BuiltInAgentId)) {
+      set.add(j.agentId as BuiltInAgentId);
+    }
+  }
+  return ALL_AGENT_IDS.filter((id) => set.has(id));
+}
+
 function renderQueueFilters(): void {
   if (!queueFilterEl) return;
   const t = T();
   const chips: Array<{ id: AgentFilter; label: string }> = [
     { id: 'all', label: t.filterAll },
-    { id: 'antigravity', label: 'AGY' },
-    { id: 'codex', label: 'Codex' },
-    { id: 'dsh', label: 'DSH' },
+    ...getFilterableAgentIds().map((id) => ({ id, label: agentShortLabel(id) })),
   ];
   queueFilterEl.innerHTML = chips
     .map(
@@ -1772,7 +1992,7 @@ function renderJobList(): void {
     .map((j) => {
       const isActive = j.id === selectedJobId && !compareBatchId;
       const compBadge = j.complexity
-        ? `<span class="badge comp-${j.complexity}">${j.complexity === 'high' ? 'H' : 'L'}</span>`
+        ? `<span class="badge comp-${j.complexity}">${j.complexity === 'high' ? 'H' : j.complexity === 'medium' ? 'M' : 'L'}</span>`
         : '';
       const bSize = j.batchId ? batchSizes.get(j.batchId) ?? 0 : 0;
       const batchBadge =
@@ -1928,9 +2148,12 @@ function renderDetailDynamic(): void {
             <div class="field">
               <label for="handoff-target">${esc(t.handoffTarget)}</label>
               <select id="handoff-target" class="select">
-                <option value="antigravity" ${handoffTarget === 'antigravity' ? 'selected' : ''}>Antigravity</option>
-                <option value="codex" ${handoffTarget === 'codex' ? 'selected' : ''}>Codex</option>
-                <option value="dsh" ${handoffTarget === 'dsh' ? 'selected' : ''}>DeepSeek Harness</option>
+                ${getRegisteredAgents()
+                  .map(
+                    (id) =>
+                      `<option value="${esc(id)}" ${handoffTarget === id ? 'selected' : ''}>${esc(agentFullLabel(id))}</option>`,
+                  )
+                  .join('')}
               </select>
             </div>
             <div class="field">
@@ -2349,9 +2572,12 @@ function renderProcessesView(): void {
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
             <div class="seg">
               <button type="button" data-pagent="all" class="${processAgentFilter === 'all' ? 'active' : ''}">${esc(t.filterAllAgents)}</button>
-              <button type="button" data-pagent="antigravity" class="${processAgentFilter === 'antigravity' ? 'active' : ''}">AGY</button>
-              <button type="button" data-pagent="codex" class="${processAgentFilter === 'codex' ? 'active' : ''}">Codex</button>
-              <button type="button" data-pagent="dsh" class="${processAgentFilter === 'dsh' ? 'active' : ''}">DSH</button>
+              ${getFilterableAgentIds()
+                .map(
+                  (id) =>
+                    `<button type="button" data-pagent="${esc(id)}" class="${processAgentFilter === id ? 'active' : ''}">${esc(agentShortLabel(id))}</button>`,
+                )
+                .join('')}
             </div>
             <div class="seg">
               <button type="button" data-pstatus="all" class="${processStatusFilter === 'all' ? 'active' : ''}">${esc(t.filterAll)}</button>
@@ -2427,48 +2653,107 @@ function renderProcessesView(): void {
 }
 
 // ============================================================================
-// Settings View (Dynamic Model + Thinking Effort by Selected Agent, Clean Copy)
+// Settings View (v2.0: Dual-Slot Pickers, High/Medium/Low, Connected-Only Limits, Manual Registration)
 // ============================================================================
 
-function renderTargetOptionsHtml(selected: RouteTarget): string {
-  const opts: RouteTarget[] = [
-    'antigravity',
-    'codex',
-    'dsh',
-    'codex+dsh',
-    'antigravity+codex',
-    'antigravity+dsh',
-  ];
-  return opts
-    .map(
-      (o) => `<option value="${o}" ${selected === o ? 'selected' : ''}>${esc(routeTargetLabel(o))}</option>`,
-    )
+function renderAgentSlotOptions(
+  selected: BuiltInAgentId | '',
+  excludeId?: BuiltInAgentId,
+  allowNone = false,
+): string {
+  const t = T();
+  const reg = getRegisteredAgents();
+  const list: BuiltInAgentId[] = [];
+  for (const id of reg) {
+    if (id !== excludeId) list.push(id);
+  }
+  if (selected && !list.includes(selected) && selected !== excludeId) {
+    list.push(selected);
+  }
+  const noneOpt = allowNone
+    ? `<option value="" ${selected === '' ? 'selected' : ''}>${esc(t.settingsSecondaryNone)}</option>`
+    : '';
+  const opts = list
+    .map((id) => {
+      const isReg = reg.includes(id);
+      const label = isReg ? agentFullLabel(id) : `${agentFullLabel(id)}${t.unregisteredSuffix}`;
+      return `<option value="${esc(id)}" ${selected === id ? 'selected' : ''}>${esc(label)}</option>`;
+    })
     .join('');
+  return `${noneOpt}${opts}`;
+}
+
+function getSlotModelValue(
+  slot: SyzygySettings['complexityRoutes']['high'],
+  ag: BuiltInAgentId,
+): { modelVal: string; effortVal: string } {
+  const pref = slot.agentModels?.[ag];
+  if (ag === 'antigravity') {
+    return {
+      modelVal: pref?.model ?? slot.antigravityModel ?? '',
+      effortVal: pref?.reasoningEffort ?? slot.antigravityReasoningEffort ?? '',
+    };
+  }
+  if (ag === 'codex') {
+    return {
+      modelVal: pref?.model ?? slot.codexModel ?? '',
+      effortVal: pref?.reasoningEffort ?? slot.codexReasoningEffort ?? '',
+    };
+  }
+  if (ag === 'dsh') {
+    const prov = pref?.provider ?? slot.dshProvider ?? '';
+    const mod = pref?.model ?? slot.dshModel ?? '';
+    return {
+      modelVal: prov && mod ? `${prov}::${mod}` : '',
+      effortVal: pref?.reasoningEffort ?? slot.dshReasoningEffort ?? '',
+    };
+  }
+  return {
+    modelVal: pref?.model ?? '',
+    effortVal: pref?.reasoningEffort ?? '',
+  };
+}
+
+function getFixedModelValue(
+  s: SyzygySettings,
+  ag: BuiltInAgentId,
+): { modelVal: string; effortVal: string } {
+  const pref = s.defaultAgentModels?.[ag];
+  if (ag === 'antigravity') {
+    return {
+      modelVal: pref?.model ?? s.defaultAntigravityModel ?? '',
+      effortVal: pref?.reasoningEffort ?? s.defaultAntigravityReasoningEffort ?? '',
+    };
+  }
+  if (ag === 'codex') {
+    return {
+      modelVal: pref?.model ?? s.defaultCodexModel ?? '',
+      effortVal: pref?.reasoningEffort ?? s.defaultCodexReasoningEffort ?? '',
+    };
+  }
+  if (ag === 'dsh') {
+    const prov = pref?.provider ?? s.defaultDshProvider ?? '';
+    const mod = pref?.model ?? s.defaultDshModel ?? '';
+    return {
+      modelVal: prov && mod ? `${prov}::${mod}` : '',
+      effortVal: pref?.reasoningEffort ?? s.defaultDshReasoningEffort ?? '',
+    };
+  }
+  return {
+    modelVal: pref?.model ?? '',
+    effortVal: pref?.reasoningEffort ?? '',
+  };
 }
 
 function renderDynamicSlotModelFields(
-  slotKey: 'high' | 'low',
+  slotKey: ComplexityLevel,
   slot: SyzygySettings['complexityRoutes']['high'],
 ): string {
   const agents = expandTargetAgents(slot.target);
   const showTag = agents.length > 1;
   return agents
     .map((ag) => {
-      const modelVal =
-        ag === 'antigravity'
-          ? slot.antigravityModel
-          : ag === 'codex'
-            ? slot.codexModel
-            : slot.dshProvider && slot.dshModel
-              ? `${slot.dshProvider}::${slot.dshModel}`
-              : '';
-      const effortVal =
-        ag === 'antigravity'
-          ? slot.antigravityReasoningEffort
-          : ag === 'codex'
-            ? slot.codexReasoningEffort
-            : slot.dshReasoningEffort;
-
+      const { modelVal, effortVal } = getSlotModelValue(slot, ag);
       return renderModelAndEffortFields({
         modelSelectId: `cfg-${slotKey}-${ag}-model`,
         effortSelectId: `cfg-${slotKey}-${ag}-effort`,
@@ -2482,29 +2767,21 @@ function renderDynamicSlotModelFields(
 }
 
 function renderFixedAgentModelFields(s: SyzygySettings): string {
-  const ag = s.defaultAgent;
-  const modelVal =
-    ag === 'antigravity'
-      ? s.defaultAntigravityModel
-      : ag === 'codex'
-        ? s.defaultCodexModel
-        : s.defaultDshProvider && s.defaultDshModel
-          ? `${s.defaultDshProvider}::${s.defaultDshModel}`
-          : '';
-  const effortVal =
-    ag === 'antigravity'
-      ? s.defaultAntigravityReasoningEffort
-      : ag === 'codex'
-        ? s.defaultCodexReasoningEffort
-        : s.defaultDshReasoningEffort;
-
-  return renderModelAndEffortFields({
-    modelSelectId: 'cfg-def-model',
-    effortSelectId: 'cfg-def-effort',
-    agentId: ag,
-    modelValue: modelVal,
-    effortValue: effortVal,
-  });
+  const agents = expandTargetAgents(s.defaultAgent);
+  const showTag = agents.length > 1;
+  return agents
+    .map((ag) => {
+      const { modelVal, effortVal } = getFixedModelValue(s, ag);
+      return renderModelAndEffortFields({
+        modelSelectId: `cfg-def-${ag}-model`,
+        effortSelectId: `cfg-def-${ag}-effort`,
+        agentId: ag,
+        modelValue: modelVal,
+        effortValue: effortVal,
+        showAgentTag: showTag,
+      });
+    })
+    .join('');
 }
 
 function formatLocalizedLimitSummary(agentId: BuiltInAgentId): string {
@@ -2512,13 +2789,17 @@ function formatLocalizedLimitSummary(agentId: BuiltInAgentId): string {
   const en = uiLang === 'en';
   const guard = snapshot.settings.usageGuard;
   const now = snapshot.serverTime;
+  const ag = snapshot.agents[agentId];
 
   if (agentId === 'antigravity') {
     return en ? 'Host built-in (no external CLI limit)' : '宿主内置（不受外部 CLI 额度限制）';
   }
+  if (!ag?.registered) {
+    return '—';
+  }
 
   if (agentId === 'codex') {
-    const q = snapshot.agents.codex.codexQuota;
+    const q = ag.codexQuota;
     const pUsed = q?.primary
       ? q.primary.resetsAt && q.primary.resetsAt <= now
         ? 0
@@ -2557,55 +2838,241 @@ function formatLocalizedLimitSummary(agentId: BuiltInAgentId): string {
     return en ? `Within limit (${metrics})` : `配额正常 (${metrics})`;
   }
 
-  // DeepSeek Harness
-  const du = snapshot.agents.dsh.dshUsage;
-  const bal = du?.balances?.[0] ?? null;
-  const cur = bal?.currency ? `${bal.currency} ` : '';
-  const todayCost = du?.todayCost ?? 0;
-  const monthCost = du?.monthCost ?? 0;
+  if (agentId === 'dsh') {
+    const du = ag.dshUsage;
+    const bal = du?.balances?.[0] ?? null;
+    const cur = bal?.currency ? `${bal.currency} ` : '';
+    const todayCost = du?.todayCost ?? 0;
+    const monthCost = du?.monthCost ?? 0;
 
-  const parts: string[] = [
-    en ? `Today ${cur}${todayCost.toFixed(2)}` : `今日 ${cur}${todayCost.toFixed(2)}`,
-    en ? `Month ${cur}${monthCost.toFixed(2)}` : `本月 ${cur}${monthCost.toFixed(2)}`,
-  ];
-  if (bal?.totalBalance) {
-    parts.push(en ? `Balance ${cur}${bal.totalBalance}` : `余额 ${cur}${bal.totalBalance}`);
+    const parts: string[] = [
+      en ? `Today ${cur}${todayCost.toFixed(2)}` : `今日 ${cur}${todayCost.toFixed(2)}`,
+      en ? `Month ${cur}${monthCost.toFixed(2)}` : `本月 ${cur}${monthCost.toFixed(2)}`,
+    ];
+    if (bal?.totalBalance) {
+      parts.push(en ? `Balance ${cur}${bal.totalBalance}` : `余额 ${cur}${bal.totalBalance}`);
+    }
+    const metrics = parts.join(' · ');
+
+    if (!guard.enabled || !guard.dsh.enabled) {
+      return en ? `Budget limit disabled (${metrics})` : `未启用费用限制 (${metrics})`;
+    }
+
+    const violations: string[] = [];
+    if (guard.dsh.maxDailyCost !== null && todayCost >= guard.dsh.maxDailyCost) {
+      violations.push(
+        en
+          ? `Daily cost ${cur}${todayCost.toFixed(2)} reached cap ${guard.dsh.maxDailyCost}`
+          : `当日费用 ${cur}${todayCost.toFixed(2)} 已达上限 ${guard.dsh.maxDailyCost}`,
+      );
+    }
+    if (guard.dsh.maxMonthlyCost !== null && monthCost >= guard.dsh.maxMonthlyCost) {
+      violations.push(
+        en
+          ? `Monthly cost ${cur}${monthCost.toFixed(2)} reached cap ${guard.dsh.maxMonthlyCost}`
+          : `本月费用 ${cur}${monthCost.toFixed(2)} 已达上限 ${guard.dsh.maxMonthlyCost}`,
+      );
+    }
+    if (
+      guard.dsh.minBalance !== null &&
+      bal?.numericBalance !== null &&
+      bal !== null &&
+      bal.numericBalance <= guard.dsh.minBalance
+    ) {
+      violations.push(
+        en
+          ? `Balance ${cur}${bal.numericBalance.toFixed(2)} below floor ${guard.dsh.minBalance}`
+          : `账户余额 ${cur}${bal.numericBalance.toFixed(2)} 低于保护线 ${guard.dsh.minBalance}`,
+      );
+    }
+    if (violations.length > 0) return violations.join(en ? '; ' : '；');
+    return en ? `Within budget (${metrics})` : `费用正常 (${metrics})`;
   }
+
+  // Generic CLI agent
+  const gu = ag.genericUsage;
+  const jobs = gu?.todayJobs ?? 0;
+  const toks = gu?.todayTokens ?? 0;
+  const cost = gu?.todayCostUsd ?? 0;
+  const parts = [
+    en ? `Today ${jobs} jobs` : `今日 ${jobs} 次`,
+    `${fmtCompact(toks)} tok`,
+  ];
+  if (cost > 0) parts.push(`$${cost.toFixed(2)}`);
   const metrics = parts.join(' · ');
 
-  if (!guard.enabled || !guard.dsh.enabled) {
-    return en ? `Budget limit disabled (${metrics})` : `未启用费用限制 (${metrics})`;
+  const cfg = isGenericCliAgentId(agentId) ? guard.cliAgents?.[agentId] : undefined;
+  if (!guard.enabled || !cfg?.enabled) {
+    return en ? `Limit disabled (${metrics})` : `未启用限额 (${metrics})`;
   }
-
   const violations: string[] = [];
-  if (guard.dsh.maxDailyCost !== null && todayCost >= guard.dsh.maxDailyCost) {
+  if (cfg.maxDailyJobs !== null && jobs >= cfg.maxDailyJobs) {
+    violations.push(en ? `Jobs ${jobs} >= ${cfg.maxDailyJobs}` : `今日任务 ${jobs} 已达上限 ${cfg.maxDailyJobs}`);
+  }
+  if (cfg.maxDailyTokens !== null && toks >= cfg.maxDailyTokens) {
     violations.push(
       en
-        ? `Daily cost ${cur}${todayCost.toFixed(2)} reached cap ${guard.dsh.maxDailyCost}`
-        : `当日费用 ${cur}${todayCost.toFixed(2)} 已达上限 ${guard.dsh.maxDailyCost}`,
+        ? `Tokens ${fmtCompact(toks)} >= ${fmtCompact(cfg.maxDailyTokens)}`
+        : `今日 Token ${fmtCompact(toks)} 已达上限 ${fmtCompact(cfg.maxDailyTokens)}`,
     );
   }
-  if (guard.dsh.maxMonthlyCost !== null && monthCost >= guard.dsh.maxMonthlyCost) {
-    violations.push(
-      en
-        ? `Monthly cost ${cur}${monthCost.toFixed(2)} reached cap ${guard.dsh.maxMonthlyCost}`
-        : `本月费用 ${cur}${monthCost.toFixed(2)} 已达上限 ${guard.dsh.maxMonthlyCost}`,
-    );
-  }
-  if (
-    guard.dsh.minBalance !== null &&
-    bal?.numericBalance !== null &&
-    bal !== null &&
-    bal.numericBalance <= guard.dsh.minBalance
-  ) {
-    violations.push(
-      en
-        ? `Balance ${cur}${bal.numericBalance.toFixed(2)} below floor ${guard.dsh.minBalance}`
-        : `账户余额 ${cur}${bal.numericBalance.toFixed(2)} 低于保护线 ${guard.dsh.minBalance}`,
-    );
+  if (cfg.maxDailyCostUsd !== null && cost >= cfg.maxDailyCostUsd) {
+    violations.push(en ? `Cost $${cost.toFixed(2)} >= $${cfg.maxDailyCostUsd}` : `今日费用 $${cost.toFixed(2)} 已达上限 $${cfg.maxDailyCostUsd}`);
   }
   if (violations.length > 0) return violations.join(en ? '; ' : '；');
-  return en ? `Within budget (${metrics})` : `费用正常 (${metrics})`;
+  return en ? `Within limit (${metrics})` : `用量正常 (${metrics})`;
+}
+
+function renderComplexityCard(
+  slotKey: ComplexityLevel,
+  title: string,
+  badgeText: string,
+  highlightClass: string,
+  slot: SyzygySettings['complexityRoutes']['high'],
+): string {
+  const t = T();
+  const [primary, secondary] = expandTargetAgents(slot.target);
+  return `
+    <div class="setting-card ${highlightClass}">
+      <div class="setting-card-head">
+        <span>${esc(title)}</span>
+        <span class="badge comp-${slotKey}">${esc(badgeText)}</span>
+      </div>
+      <div class="dual-agent-row">
+        <div class="field">
+          <label for="cfg-${slotKey}-agent1">${esc(t.settingsPrimaryAgent)}</label>
+          <select id="cfg-${slotKey}-agent1" class="select">
+            ${renderAgentSlotOptions(primary)}
+          </select>
+        </div>
+        <div class="field">
+          <label for="cfg-${slotKey}-agent2">${esc(t.settingsSecondaryAgent)}</label>
+          <select id="cfg-${slotKey}-agent2" class="select">
+            ${renderAgentSlotOptions(secondary ?? '', primary, true)}
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label for="cfg-${slotKey}-perm">${esc(t.settingsDefaultPerm)}</label>
+        <select id="cfg-${slotKey}-perm" class="select">
+          <option value="read-only" ${slot.permissionMode === 'read-only' ? 'selected' : ''}>read-only</option>
+          <option value="workspace-write" ${slot.permissionMode === 'workspace-write' ? 'selected' : ''}>workspace-write</option>
+          <option value="danger-full-access" ${slot.permissionMode === 'danger-full-access' ? 'selected' : ''}>danger-full-access</option>
+        </select>
+      </div>
+      ${renderDynamicSlotModelFields(slotKey, slot)}
+    </div>
+  `;
+}
+
+function renderConnectedLimitCards(s: SyzygySettings): string {
+  if (!snapshot) return '';
+  const t = T();
+  const connectedIds = EXTERNAL_AGENT_IDS.filter(
+    (id) => snapshot!.agents[id]?.registered && snapshot!.agents[id]?.available,
+  );
+
+  if (connectedIds.length === 0) {
+    return `<div class="session-note">${esc(t.settingsLimitsNoConnected)}</div>`;
+  }
+
+  const cards = connectedIds.map((id) => {
+    if (id === 'codex') {
+      const cxQuota = snapshot!.agents.codex.codexQuota;
+      return `
+        <div class="setting-card highlight-guard">
+          <div class="setting-card-head">
+            <span>${esc(t.settingsCodexLimitTitle)}</span>
+            <label class="switch">
+              <input type="checkbox" id="cfg-guard-cx-on" ${s.usageGuard.codex.enabled ? 'checked' : ''} />
+              <span>${esc(s.usageGuard.codex.enabled ? t.settingsSwitchOn : t.settingsSwitchOff)}</span>
+            </label>
+          </div>
+          <div class="field-hint">${esc(t.settingsCurrentReadout)}${esc(formatLocalizedLimitSummary('codex'))}</div>
+          <div class="form-grid">
+            <div class="field">
+              <label for="cfg-guard-cx-p">${esc(t.settingsCodex5hCap)}</label>
+              <input id="cfg-guard-cx-p" type="number" min="1" max="100" class="input" value="${s.usageGuard.codex.maxPrimaryPercent ?? ''}" placeholder="85" />
+            </div>
+            <div class="field">
+              <label for="cfg-guard-cx-s">${esc(t.settingsCodex7dCap)}</label>
+              <input id="cfg-guard-cx-s" type="number" min="1" max="100" class="input" value="${s.usageGuard.codex.maxSecondaryPercent ?? ''}" placeholder="90" />
+            </div>
+          </div>
+          ${
+            cxQuota?.primary
+              ? `<div class="meter"><div class="meter-seg-${cxQuota.primary.usedPercent >= (s.usageGuard.codex.maxPrimaryPercent ?? 101) ? 'rose' : 'emerald'}" style="width:${cxQuota.primary.usedPercent}%"></div></div>`
+              : ''
+          }
+        </div>
+      `;
+    }
+
+    if (id === 'dsh') {
+      return `
+        <div class="setting-card highlight-guard">
+          <div class="setting-card-head">
+            <span>${esc(t.settingsDshLimitTitle)}</span>
+            <label class="switch">
+              <input type="checkbox" id="cfg-guard-dsh-on" ${s.usageGuard.dsh.enabled ? 'checked' : ''} />
+              <span>${esc(s.usageGuard.dsh.enabled ? t.settingsSwitchOn : t.settingsSwitchOff)}</span>
+            </label>
+          </div>
+          <div class="field-hint">${esc(t.settingsCurrentReadout)}${esc(formatLocalizedLimitSummary('dsh'))}</div>
+          <div class="form-grid">
+            <div class="field">
+              <label for="cfg-guard-dsh-day">${esc(t.settingsDshDayCap)}</label>
+              <input id="cfg-guard-dsh-day" type="number" step="0.1" min="0" class="input" value="${s.usageGuard.dsh.maxDailyCost ?? ''}" placeholder="10" />
+            </div>
+            <div class="field">
+              <label for="cfg-guard-dsh-month">${esc(t.settingsDshMonthCap)}</label>
+              <input id="cfg-guard-dsh-month" type="number" step="1" min="0" class="input" value="${s.usageGuard.dsh.maxMonthlyCost ?? ''}" placeholder="100" />
+            </div>
+            <div class="field">
+              <label for="cfg-guard-dsh-bal">${esc(t.settingsDshMinBal)}</label>
+              <input id="cfg-guard-dsh-bal" type="number" step="1" min="0" class="input" value="${s.usageGuard.dsh.minBalance ?? ''}" placeholder="20" />
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    const cliId = id as GenericCliAgentId;
+    const cfg = s.usageGuard.cliAgents?.[cliId] ?? {
+      enabled: false,
+      maxDailyJobs: null,
+      maxDailyTokens: null,
+      maxDailyCostUsd: null,
+    };
+    return `
+      <div class="setting-card highlight-guard">
+        <div class="setting-card-head">
+          <span><span class="badge agent-${esc(cliId)}" style="margin-right:5px">${esc(agentShortLabel(cliId))}</span>${esc(agentFullLabel(cliId))}</span>
+          <label class="switch">
+            <input type="checkbox" data-cli-limit-on="${esc(cliId)}" ${cfg.enabled ? 'checked' : ''} />
+            <span>${esc(cfg.enabled ? t.settingsSwitchOn : t.settingsSwitchOff)}</span>
+          </label>
+        </div>
+        <div class="field-hint">${esc(t.settingsCurrentReadout)}${esc(formatLocalizedLimitSummary(cliId))}</div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="cfg-guard-cli-${esc(cliId)}-jobs">${esc(t.settingsCliDayJobsCap)}</label>
+            <input id="cfg-guard-cli-${esc(cliId)}-jobs" data-cli-limit-field="${esc(cliId)}:maxDailyJobs" type="number" min="1" class="input" value="${cfg.maxDailyJobs ?? ''}" placeholder="30" />
+          </div>
+          <div class="field">
+            <label for="cfg-guard-cli-${esc(cliId)}-tok">${esc(t.settingsCliDayTokCap)}</label>
+            <input id="cfg-guard-cli-${esc(cliId)}-tok" data-cli-limit-field="${esc(cliId)}:maxDailyTokens" type="number" step="1000" min="100" class="input" value="${cfg.maxDailyTokens ?? ''}" placeholder="500000" />
+          </div>
+          <div class="field">
+            <label for="cfg-guard-cli-${esc(cliId)}-cost">${esc(t.settingsCliDayCostCap)}</label>
+            <input id="cfg-guard-cli-${esc(cliId)}-cost" data-cli-limit-field="${esc(cliId)}:maxDailyCostUsd" type="number" step="0.5" min="0" class="input" value="${cfg.maxDailyCostUsd ?? ''}" placeholder="5" />
+          </div>
+        </div>
+      </div>
+    `;
+  });
+
+  return `<div class="settings-grid">${cards.join('')}</div>`;
 }
 
 function renderRoutingView(): void {
@@ -2625,7 +3092,54 @@ function renderRoutingView(): void {
 
   const t = T();
   const s = snapshot.settings;
-  const cxQuota = snapshot.agents.codex.codexQuota;
+  const [defPrimary, defSecondary] = expandTargetAgents(s.defaultAgent);
+
+  const routingBodyHtml =
+    s.routingMode === 'complexity'
+      ? `
+        <div class="settings-grid">
+          ${renderComplexityCard('high', t.settingsHighTitle, 'HIGH', 'highlight-high', s.complexityRoutes.high)}
+          ${renderComplexityCard('medium', t.settingsMediumTitle, 'MEDIUM', 'highlight-medium', s.complexityRoutes.medium)}
+          ${renderComplexityCard('low', t.settingsLowTitle, 'LOW', 'highlight-low', s.complexityRoutes.low)}
+        </div>
+        <div class="field">
+          <label for="cfg-guidance">${esc(t.settingsGuidanceLabel)}</label>
+          <textarea id="cfg-guidance" class="textarea" style="min-height:74px">${esc(s.complexityGuidance)}</textarea>
+        </div>
+      `
+      : `
+        <div class="settings-grid">
+          <div class="setting-card">
+            <div class="setting-card-head">
+              <span>${esc(t.settingsFixedTitle)}</span>
+              <span class="badge agent-${esc(defPrimary)}">${esc(routeTargetShort(s.defaultAgent))}</span>
+            </div>
+            <div class="dual-agent-row">
+              <div class="field">
+                <label for="cfg-def-agent1">${esc(t.settingsPrimaryAgent)}</label>
+                <select id="cfg-def-agent1" class="select">
+                  ${renderAgentSlotOptions(defPrimary)}
+                </select>
+              </div>
+              <div class="field">
+                <label for="cfg-def-agent2">${esc(t.settingsSecondaryAgent)}</label>
+                <select id="cfg-def-agent2" class="select">
+                  ${renderAgentSlotOptions(defSecondary ?? '', defPrimary, true)}
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfg-def-perm">${esc(t.settingsDefaultPerm)}</label>
+              <select id="cfg-def-perm" class="select">
+                <option value="read-only" ${s.defaultPermissionMode === 'read-only' ? 'selected' : ''}>read-only</option>
+                <option value="workspace-write" ${s.defaultPermissionMode === 'workspace-write' ? 'selected' : ''}>workspace-write</option>
+                <option value="danger-full-access" ${s.defaultPermissionMode === 'danger-full-access' ? 'selected' : ''}>danger-full-access</option>
+              </select>
+            </div>
+            ${renderFixedAgentModelFields(s)}
+          </div>
+        </div>
+      `;
 
   viewHostEl.innerHTML = `
     <section class="panel">
@@ -2637,82 +3151,7 @@ function renderRoutingView(): void {
         </div>
       </div>
       <div class="detail-body">
-        <div class="settings-grid">
-          <div class="setting-card highlight-high">
-            <div class="setting-card-head">
-              <span>${esc(t.settingsHighTitle)}</span>
-              <span class="badge comp-high">HIGH</span>
-            </div>
-            <div class="form-grid">
-              <div class="field">
-                <label for="cfg-high-target">${esc(t.settingsAssignAgent)}</label>
-                <select id="cfg-high-target" class="select">${renderTargetOptionsHtml(s.complexityRoutes.high.target)}</select>
-              </div>
-              <div class="field">
-                <label for="cfg-high-perm">${esc(t.settingsDefaultPerm)}</label>
-                <select id="cfg-high-perm" class="select">
-                  <option value="read-only" ${s.complexityRoutes.high.permissionMode === 'read-only' ? 'selected' : ''}>read-only</option>
-                  <option value="workspace-write" ${s.complexityRoutes.high.permissionMode === 'workspace-write' ? 'selected' : ''}>workspace-write</option>
-                  <option value="danger-full-access" ${s.complexityRoutes.high.permissionMode === 'danger-full-access' ? 'selected' : ''}>danger-full-access</option>
-                </select>
-              </div>
-            </div>
-            ${renderDynamicSlotModelFields('high', s.complexityRoutes.high)}
-          </div>
-
-          <div class="setting-card highlight-low">
-            <div class="setting-card-head">
-              <span>${esc(t.settingsLowTitle)}</span>
-              <span class="badge comp-low">LOW</span>
-            </div>
-            <div class="form-grid">
-              <div class="field">
-                <label for="cfg-low-target">${esc(t.settingsAssignAgent)}</label>
-                <select id="cfg-low-target" class="select">${renderTargetOptionsHtml(s.complexityRoutes.low.target)}</select>
-              </div>
-              <div class="field">
-                <label for="cfg-low-perm">${esc(t.settingsDefaultPerm)}</label>
-                <select id="cfg-low-perm" class="select">
-                  <option value="read-only" ${s.complexityRoutes.low.permissionMode === 'read-only' ? 'selected' : ''}>read-only</option>
-                  <option value="workspace-write" ${s.complexityRoutes.low.permissionMode === 'workspace-write' ? 'selected' : ''}>workspace-write</option>
-                  <option value="danger-full-access" ${s.complexityRoutes.low.permissionMode === 'danger-full-access' ? 'selected' : ''}>danger-full-access</option>
-                </select>
-              </div>
-            </div>
-            ${renderDynamicSlotModelFields('low', s.complexityRoutes.low)}
-          </div>
-
-          <div class="setting-card">
-            <div class="setting-card-head">
-              <span>${esc(t.settingsFixedTitle)}</span>
-              <span class="badge agent-${esc(s.defaultAgent)}">${esc(agentShortLabel(s.defaultAgent))}</span>
-            </div>
-            <div class="form-grid">
-              <div class="field">
-                <label for="cfg-def-agent">${esc(t.settingsDefaultAgent)}</label>
-                <select id="cfg-def-agent" class="select">
-                  <option value="antigravity" ${s.defaultAgent === 'antigravity' ? 'selected' : ''}>Antigravity</option>
-                  <option value="codex" ${s.defaultAgent === 'codex' ? 'selected' : ''}>Codex</option>
-                  <option value="dsh" ${s.defaultAgent === 'dsh' ? 'selected' : ''}>DeepSeek Harness</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="cfg-def-perm">${esc(t.settingsDefaultPerm)}</label>
-                <select id="cfg-def-perm" class="select">
-                  <option value="read-only" ${s.defaultPermissionMode === 'read-only' ? 'selected' : ''}>read-only</option>
-                  <option value="workspace-write" ${s.defaultPermissionMode === 'workspace-write' ? 'selected' : ''}>workspace-write</option>
-                  <option value="danger-full-access" ${s.defaultPermissionMode === 'danger-full-access' ? 'selected' : ''}>danger-full-access</option>
-                </select>
-              </div>
-            </div>
-            ${renderFixedAgentModelFields(s)}
-          </div>
-        </div>
-
-        <div class="field">
-          <label for="cfg-guidance">${esc(t.settingsGuidanceLabel)}</label>
-          <textarea id="cfg-guidance" class="textarea" style="min-height:54px">${esc(s.complexityGuidance)}</textarea>
-        </div>
+        ${routingBodyHtml}
       </div>
     </section>
 
@@ -2738,65 +3177,20 @@ function renderRoutingView(): void {
             </select>
           </div>
         </div>
-
-        <div class="settings-grid">
-          <div class="setting-card highlight-guard">
-            <div class="setting-card-head">
-              <span>${esc(t.settingsCodexLimitTitle)}</span>
-              <label class="switch">
-                <input type="checkbox" id="cfg-guard-cx-on" ${s.usageGuard.codex.enabled ? 'checked' : ''} />
-                <span>${esc(s.usageGuard.codex.enabled ? t.settingsSwitchOn : t.settingsSwitchOff)}</span>
-              </label>
-            </div>
-            <div class="field-hint">${esc(t.settingsCurrentReadout)}${esc(formatLocalizedLimitSummary('codex'))}</div>
-            <div class="form-grid">
-              <div class="field">
-                <label for="cfg-guard-cx-p">${esc(t.settingsCodex5hCap)}</label>
-                <input id="cfg-guard-cx-p" type="number" min="1" max="100" class="input" value="${s.usageGuard.codex.maxPrimaryPercent ?? ''}" placeholder="85" />
-              </div>
-              <div class="field">
-                <label for="cfg-guard-cx-s">${esc(t.settingsCodex7dCap)}</label>
-                <input id="cfg-guard-cx-s" type="number" min="1" max="100" class="input" value="${s.usageGuard.codex.maxSecondaryPercent ?? ''}" placeholder="90" />
-              </div>
-            </div>
-            ${
-              cxQuota?.primary
-                ? `<div class="meter"><div class="meter-seg-${cxQuota.primary.usedPercent >= (s.usageGuard.codex.maxPrimaryPercent ?? 101) ? 'rose' : 'emerald'}" style="width:${cxQuota.primary.usedPercent}%"></div></div>`
-                : ''
-            }
-          </div>
-
-          <div class="setting-card highlight-guard">
-            <div class="setting-card-head">
-              <span>${esc(t.settingsDshLimitTitle)}</span>
-              <label class="switch">
-                <input type="checkbox" id="cfg-guard-dsh-on" ${s.usageGuard.dsh.enabled ? 'checked' : ''} />
-                <span>${esc(s.usageGuard.dsh.enabled ? t.settingsSwitchOn : t.settingsSwitchOff)}</span>
-              </label>
-            </div>
-            <div class="field-hint">${esc(t.settingsCurrentReadout)}${esc(formatLocalizedLimitSummary('dsh'))}</div>
-            <div class="form-grid">
-              <div class="field">
-                <label for="cfg-guard-dsh-day">${esc(t.settingsDshDayCap)}</label>
-                <input id="cfg-guard-dsh-day" type="number" step="0.1" min="0" class="input" value="${s.usageGuard.dsh.maxDailyCost ?? ''}" placeholder="10" />
-              </div>
-              <div class="field">
-                <label for="cfg-guard-dsh-month">${esc(t.settingsDshMonthCap)}</label>
-                <input id="cfg-guard-dsh-month" type="number" step="1" min="0" class="input" value="${s.usageGuard.dsh.maxMonthlyCost ?? ''}" placeholder="100" />
-              </div>
-              <div class="field">
-                <label for="cfg-guard-dsh-bal">${esc(t.settingsDshMinBal)}</label>
-                <input id="cfg-guard-dsh-bal" type="number" step="1" min="0" class="input" value="${s.usageGuard.dsh.minBalance ?? ''}" placeholder="20" />
-              </div>
-            </div>
-          </div>
-        </div>
+        ${renderConnectedLimitCards(s)}
       </div>
     </section>
 
     <section class="panel" style="margin-top:10px">
       <div class="panel-header">
-        <div class="panel-title">${esc(t.settingsRegisteredAgents)}</div>
+        <div class="panel-title">
+          ${esc(t.settingsRegisteredAgents)}
+          <span class="badge cyan">${snapshot.registeredAgentIds.length}/${ALL_AGENT_IDS.length}</span>
+        </div>
+        <button type="button" id="btn-scan-agents" class="btn btn-sm">${esc(t.settingsScanInstalled)}</button>
+      </div>
+      <div class="detail-body" style="padding-bottom:6px">
+        <div class="session-note">${esc(t.settingsManualRegNote)}</div>
       </div>
       <div class="argus-table-wrap">
         <table class="argus-table">
@@ -2804,26 +3198,58 @@ function renderRoutingView(): void {
             <tr>
               <th>${esc(t.colAgent)}</th>
               <th>${esc(t.colType)}</th>
+              <th>${esc(t.colInstallStatus)}</th>
+              <th>${esc(t.colRegisterSwitch)}</th>
               <th>${esc(t.colDefaultModel)}</th>
-              <th>${esc(t.colModelCount)}</th>
               <th>${esc(t.colLimitStatus)}</th>
             </tr>
           </thead>
           <tbody>
-            ${(['antigravity', 'codex', 'dsh'] as const)
-              .map((id) => {
-                const ag = snapshot!.agents[id];
-                return `
-                  <tr>
-                    <td><span class="badge agent-${id}">${esc(agentFullLabel(id))}</span></td>
-                    <td>${esc(ag.kind === 'host' ? t.typeHost : t.typeCli)}</td>
-                    <td style="font-family:var(--font-mono);font-size:11px">${esc(ag.defaultModelLabel)}</td>
-                    <td>${ag.modelCount}</td>
-                    <td><span class="badge ${ag.limitStatus.allowed ? 'good' : 'rose'}">${esc(formatLocalizedLimitSummary(id))}</span></td>
-                  </tr>
-                `;
-              })
-              .join('')}
+            ${ALL_AGENT_IDS.map((id) => {
+              const ag = snapshot!.agents[id];
+              const isHost = id === 'antigravity';
+              const isEditingPath = editingPathAgent === id;
+              const installBadge = isHost
+                ? `<span class="badge amber">${esc(t.statusAlwaysOn)}</span>`
+                : ag.installed
+                  ? `<span class="badge good" title="${esc(ag.binaryPath ?? '')}">${esc(t.statusInstalled)}</span>`
+                  : `<span class="badge">${esc(t.statusNotInstalled)}</span>`;
+
+              const pathEditor =
+                !isHost && isEditingPath
+                  ? `<div class="path-inline-row">
+                       <input id="cfg-path-input-${esc(id)}" class="input" value="${esc(ag.binaryOverride ?? '')}" placeholder="${esc(t.pathPlaceholder)}" />
+                       <button type="button" class="btn btn-primary btn-sm" data-save-path="${esc(id)}">${esc(t.btnSavePath)}</button>
+                       <button type="button" class="btn btn-ghost btn-sm" data-cancel-path="1">${esc(t.btnCancelAction)}</button>
+                     </div>`
+                  : '';
+
+              const regControl = isHost
+                ? `<span class="badge amber">${esc(t.statusAlwaysOn)}</span>`
+                : `<label class="switch" title="${esc(!ag.installed && !ag.registered ? t.statusNotInstalled : '')}">
+                     <input type="checkbox" data-reg-toggle="${esc(id)}" ${ag.registered ? 'checked' : ''} ${!ag.installed && !ag.registered ? 'disabled' : ''} />
+                     <span>${esc(ag.registered ? t.statusRegistered : t.statusUnregistered)}</span>
+                   </label>`;
+
+              return `
+                <tr>
+                  <td>
+                    <span class="badge agent-${esc(id)}">${esc(ag.displayName)}</span>
+                  </td>
+                  <td>${esc(ag.vendor)} · ${esc(ag.kind === 'host' ? t.typeHost : t.typeCli)}</td>
+                  <td>
+                    <div style="display:flex;align-items:center;gap:6px">
+                      ${installBadge}
+                      ${!isHost ? `<button type="button" class="btn btn-ghost btn-sm" data-edit-path="${esc(id)}">${esc(t.btnEditPath)}</button>` : ''}
+                    </div>
+                    ${pathEditor}
+                  </td>
+                  <td>${regControl}</td>
+                  <td style="font-family:var(--font-mono);font-size:11px" title="${esc(ag.cliCommandHint)}">${esc(ag.defaultModelLabel)} (${ag.modelCount})</td>
+                  <td><span class="badge ${!ag.registered ? '' : ag.limitStatus.allowed ? 'good' : 'rose'}">${esc(formatLocalizedLimitSummary(id))}</span></td>
+                </tr>
+              `;
+            }).join('')}
           </tbody>
         </table>
       </div>
@@ -2840,6 +3266,23 @@ function parseNullableInput(raw: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function readAgentModelPrefFromDom(
+  prefix: string,
+  ag: BuiltInAgentId,
+  resetEffortFor?: BuiltInAgentId,
+): AgentModelPreference | null {
+  const modEl = document.getElementById(`${prefix}-${ag}-model`) as HTMLSelectElement | null;
+  const effEl = document.getElementById(`${prefix}-${ag}-effort`) as HTMLSelectElement | null;
+  if (!modEl && !effEl) return null;
+
+  const effVal = resetEffortFor === ag ? '' : effEl?.value ?? '';
+  if (ag === 'dsh') {
+    const parsed = parseDshKey(modEl?.value ?? '');
+    return { provider: parsed.provider, model: parsed.model, reasoningEffort: effVal };
+  }
+  return { model: modEl?.value ?? '', reasoningEffort: effVal };
+}
+
 function bindRoutingEvents(): void {
   if (!snapshot) return;
 
@@ -2850,33 +3293,40 @@ function bindRoutingEvents(): void {
     });
   });
 
-  const bindSlot = (slotKey: 'high' | 'low') => {
+  const bindSlot = (slotKey: ComplexityLevel) => {
     const saveSlot = (resetEffortFor?: BuiltInAgentId) => {
       if (!snapshot) return;
       const prev = snapshot.settings.complexityRoutes[slotKey];
-      const target = (document.getElementById(`cfg-${slotKey}-target`) as HTMLSelectElement)
-        .value as RouteTarget;
+      const agent1 = (document.getElementById(`cfg-${slotKey}-agent1`) as HTMLSelectElement)
+        .value as BuiltInAgentId;
+      const agent2Raw = (document.getElementById(`cfg-${slotKey}-agent2`) as HTMLSelectElement)
+        .value as BuiltInAgentId | '';
+      const target = formatRouteTarget(agent1, agent2Raw === agent1 ? '' : agent2Raw);
       const permissionMode = (document.getElementById(`cfg-${slotKey}-perm`) as HTMLSelectElement)
         .value as PermissionMode;
 
-      const nextSlot = { ...prev, target, permissionMode };
-      const agyMod = document.getElementById(`cfg-${slotKey}-antigravity-model`) as HTMLSelectElement | null;
-      const agyEff = document.getElementById(`cfg-${slotKey}-antigravity-effort`) as HTMLSelectElement | null;
-      const cxMod = document.getElementById(`cfg-${slotKey}-codex-model`) as HTMLSelectElement | null;
-      const cxEff = document.getElementById(`cfg-${slotKey}-codex-effort`) as HTMLSelectElement | null;
-      const dshMod = document.getElementById(`cfg-${slotKey}-dsh-model`) as HTMLSelectElement | null;
-      const dshEff = document.getElementById(`cfg-${slotKey}-dsh-effort`) as HTMLSelectElement | null;
-
-      if (agyMod) nextSlot.antigravityModel = agyMod.value;
-      if (agyEff) nextSlot.antigravityReasoningEffort = resetEffortFor === 'antigravity' ? '' : agyEff.value;
-      if (cxMod) nextSlot.codexModel = cxMod.value;
-      if (cxEff) nextSlot.codexReasoningEffort = resetEffortFor === 'codex' ? '' : cxEff.value;
-      if (dshMod) {
-        const dsh = parseDshKey(dshMod.value);
-        nextSlot.dshProvider = dsh.provider;
-        nextSlot.dshModel = dsh.model;
+      const nextModels: Partial<Record<BuiltInAgentId, AgentModelPreference>> = {
+        ...(prev.agentModels ?? {}),
+      };
+      for (const ag of expandTargetAgents(prev.target)) {
+        const pref = readAgentModelPrefFromDom(`cfg-${slotKey}`, ag, resetEffortFor);
+        if (pref) nextModels[ag] = pref;
       }
-      if (dshEff) nextSlot.dshReasoningEffort = resetEffortFor === 'dsh' ? '' : dshEff.value;
+
+      const nextSlot = {
+        ...prev,
+        target,
+        permissionMode,
+        agentModels: nextModels,
+        antigravityModel: nextModels.antigravity?.model ?? prev.antigravityModel,
+        antigravityReasoningEffort:
+          nextModels.antigravity?.reasoningEffort ?? prev.antigravityReasoningEffort,
+        codexModel: nextModels.codex?.model ?? prev.codexModel,
+        codexReasoningEffort: nextModels.codex?.reasoningEffort ?? prev.codexReasoningEffort,
+        dshProvider: nextModels.dsh?.provider ?? prev.dshProvider,
+        dshModel: nextModels.dsh?.model ?? prev.dshModel,
+        dshReasoningEffort: nextModels.dsh?.reasoningEffort ?? prev.dshReasoningEffort,
+      };
 
       void saveSettingsPatch({
         complexityRoutes: {
@@ -2886,71 +3336,125 @@ function bindRoutingEvents(): void {
       });
     };
 
-    document.getElementById(`cfg-${slotKey}-target`)?.addEventListener('change', () => saveSlot());
+    document.getElementById(`cfg-${slotKey}-agent1`)?.addEventListener('change', () => saveSlot());
+    document.getElementById(`cfg-${slotKey}-agent2`)?.addEventListener('change', () => saveSlot());
     document.getElementById(`cfg-${slotKey}-perm`)?.addEventListener('change', () => saveSlot());
-    for (const ag of ['antigravity', 'codex', 'dsh'] as const) {
+    for (const ag of expandTargetAgents(snapshot!.settings.complexityRoutes[slotKey].target)) {
       document.getElementById(`cfg-${slotKey}-${ag}-model`)?.addEventListener('change', () => saveSlot(ag));
       document.getElementById(`cfg-${slotKey}-${ag}-effort`)?.addEventListener('change', () => saveSlot());
     }
   };
 
   bindSlot('high');
+  bindSlot('medium');
   bindSlot('low');
 
-  const saveFixed = (resetEffort = false) => {
+  const saveFixed = (resetEffortFor?: BuiltInAgentId) => {
     if (!snapshot) return;
     const prev = snapshot.settings;
-    const defaultAgent = (document.getElementById('cfg-def-agent') as HTMLSelectElement)
+    const agent1 = (document.getElementById('cfg-def-agent1') as HTMLSelectElement)
       .value as BuiltInAgentId;
+    const agent2Raw = (document.getElementById('cfg-def-agent2') as HTMLSelectElement)
+      .value as BuiltInAgentId | '';
+    const defaultAgent = formatRouteTarget(agent1, agent2Raw === agent1 ? '' : agent2Raw);
     const defaultPermissionMode = (document.getElementById('cfg-def-perm') as HTMLSelectElement)
       .value as PermissionMode;
-    const modEl = document.getElementById('cfg-def-model') as HTMLSelectElement | null;
-    const effEl = document.getElementById('cfg-def-effort') as HTMLSelectElement | null;
 
-    const patch: Partial<SyzygySettings> = { defaultAgent, defaultPermissionMode };
-    if (defaultAgent === prev.defaultAgent && modEl) {
-      const effVal = resetEffort ? '' : effEl?.value ?? '';
-      if (defaultAgent === 'antigravity') {
-        patch.defaultAntigravityModel = modEl.value;
-        patch.defaultAntigravityReasoningEffort = effVal;
-      } else if (defaultAgent === 'codex') {
-        patch.defaultCodexModel = modEl.value;
-        patch.defaultCodexReasoningEffort = effVal;
-      } else {
-        const dsh = parseDshKey(modEl.value);
-        patch.defaultDshProvider = dsh.provider;
-        patch.defaultDshModel = dsh.model;
-        patch.defaultDshReasoningEffort = effVal;
-      }
+    const nextModels: Partial<Record<BuiltInAgentId, AgentModelPreference>> = {
+      ...(prev.defaultAgentModels ?? {}),
+    };
+    for (const ag of expandTargetAgents(prev.defaultAgent)) {
+      const pref = readAgentModelPrefFromDom('cfg-def', ag, resetEffortFor);
+      if (pref) nextModels[ag] = pref;
     }
-    void saveSettingsPatch(patch);
+
+    void saveSettingsPatch({
+      defaultAgent,
+      defaultPermissionMode,
+      defaultAgentModels: nextModels,
+      defaultAntigravityModel: nextModels.antigravity?.model ?? prev.defaultAntigravityModel,
+      defaultAntigravityReasoningEffort:
+        nextModels.antigravity?.reasoningEffort ?? prev.defaultAntigravityReasoningEffort,
+      defaultCodexModel: nextModels.codex?.model ?? prev.defaultCodexModel,
+      defaultCodexReasoningEffort:
+        nextModels.codex?.reasoningEffort ?? prev.defaultCodexReasoningEffort,
+      defaultDshProvider: nextModels.dsh?.provider ?? prev.defaultDshProvider,
+      defaultDshModel: nextModels.dsh?.model ?? prev.defaultDshModel,
+      defaultDshReasoningEffort: nextModels.dsh?.reasoningEffort ?? prev.defaultDshReasoningEffort,
+    });
   };
 
-  document.getElementById('cfg-def-agent')?.addEventListener('change', () => saveFixed(true));
-  document.getElementById('cfg-def-perm')?.addEventListener('change', () => saveFixed(false));
-  document.getElementById('cfg-def-model')?.addEventListener('change', () => saveFixed(true));
-  document.getElementById('cfg-def-effort')?.addEventListener('change', () => saveFixed(false));
+  document.getElementById('cfg-def-agent1')?.addEventListener('change', () => saveFixed());
+  document.getElementById('cfg-def-agent2')?.addEventListener('change', () => saveFixed());
+  document.getElementById('cfg-def-perm')?.addEventListener('change', () => saveFixed());
+  for (const ag of expandTargetAgents(snapshot.settings.defaultAgent)) {
+    document.getElementById(`cfg-def-${ag}-model`)?.addEventListener('change', () => saveFixed(ag));
+    document.getElementById(`cfg-def-${ag}-effort`)?.addEventListener('change', () => saveFixed());
+  }
 
   const saveGuard = () => {
     if (!snapshot) return;
+    const prev = snapshot.settings.usageGuard;
     const enabled = (document.getElementById('cfg-guard-enabled') as HTMLInputElement).checked;
     const onLimitExceeded = (document.getElementById('cfg-guard-policy') as HTMLSelectElement)
       .value as LimitExceededPolicy;
-    const cxOn = (document.getElementById('cfg-guard-cx-on') as HTMLInputElement).checked;
-    const cxP = parseNullableInput((document.getElementById('cfg-guard-cx-p') as HTMLInputElement).value);
-    const cxS = parseNullableInput((document.getElementById('cfg-guard-cx-s') as HTMLInputElement).value);
-    const dshOn = (document.getElementById('cfg-guard-dsh-on') as HTMLInputElement).checked;
-    const dshDay = parseNullableInput((document.getElementById('cfg-guard-dsh-day') as HTMLInputElement).value);
-    const dshMonth = parseNullableInput((document.getElementById('cfg-guard-dsh-month') as HTMLInputElement).value);
-    const dshBal = parseNullableInput((document.getElementById('cfg-guard-dsh-bal') as HTMLInputElement).value);
+
+    const cxOnEl = document.getElementById('cfg-guard-cx-on') as HTMLInputElement | null;
+    const cxPEl = document.getElementById('cfg-guard-cx-p') as HTMLInputElement | null;
+    const cxSEl = document.getElementById('cfg-guard-cx-s') as HTMLInputElement | null;
+
+    const dshOnEl = document.getElementById('cfg-guard-dsh-on') as HTMLInputElement | null;
+    const dshDayEl = document.getElementById('cfg-guard-dsh-day') as HTMLInputElement | null;
+    const dshMonthEl = document.getElementById('cfg-guard-dsh-month') as HTMLInputElement | null;
+    const dshBalEl = document.getElementById('cfg-guard-dsh-bal') as HTMLInputElement | null;
+
+    const nextCliAgents = { ...(prev.cliAgents ?? {}) };
+    viewHostEl.querySelectorAll<HTMLInputElement>('[data-cli-limit-on]').forEach((cb) => {
+      const cliId = cb.dataset.cliLimitOn as GenericCliAgentId;
+      const cur = nextCliAgents[cliId] ?? {
+        enabled: false,
+        maxDailyJobs: null,
+        maxDailyTokens: null,
+        maxDailyCostUsd: null,
+      };
+      nextCliAgents[cliId] = { ...cur, enabled: cb.checked };
+    });
+    viewHostEl.querySelectorAll<HTMLInputElement>('[data-cli-limit-field]').forEach((inp) => {
+      const [cliId, field] = (inp.dataset.cliLimitField ?? '').split(':') as [
+        GenericCliAgentId,
+        'maxDailyJobs' | 'maxDailyTokens' | 'maxDailyCostUsd',
+      ];
+      if (!cliId || !field) return;
+      const cur = nextCliAgents[cliId] ?? {
+        enabled: false,
+        maxDailyJobs: null,
+        maxDailyTokens: null,
+        maxDailyCostUsd: null,
+      };
+      nextCliAgents[cliId] = { ...cur, [field]: parseNullableInput(inp.value) };
+    });
 
     void saveSettingsPatch({
       usageGuard: {
-        ...snapshot.settings.usageGuard,
+        ...prev,
         enabled,
         onLimitExceeded,
-        codex: { enabled: cxOn, maxPrimaryPercent: cxP, maxSecondaryPercent: cxS },
-        dsh: { enabled: dshOn, maxDailyCost: dshDay, maxMonthlyCost: dshMonth, minBalance: dshBal },
+        codex: cxOnEl
+          ? {
+              enabled: cxOnEl.checked,
+              maxPrimaryPercent: parseNullableInput(cxPEl?.value ?? ''),
+              maxSecondaryPercent: parseNullableInput(cxSEl?.value ?? ''),
+            }
+          : prev.codex,
+        dsh: dshOnEl
+          ? {
+              enabled: dshOnEl.checked,
+              maxDailyCost: parseNullableInput(dshDayEl?.value ?? ''),
+              maxMonthlyCost: parseNullableInput(dshMonthEl?.value ?? ''),
+              minBalance: parseNullableInput(dshBalEl?.value ?? ''),
+            }
+          : prev.dsh,
+        cliAgents: nextCliAgents,
       },
     });
   };
@@ -2968,9 +3472,62 @@ function bindRoutingEvents(): void {
   ]) {
     document.getElementById(id)?.addEventListener('change', saveGuard);
   }
+  viewHostEl.querySelectorAll<HTMLElement>('[data-cli-limit-on], [data-cli-limit-field]').forEach((el) => {
+    el.addEventListener('change', saveGuard);
+  });
 
   document.getElementById('cfg-guidance')?.addEventListener('change', (e) => {
     void saveSettingsPatch({ complexityGuidance: (e.target as HTMLTextAreaElement).value });
+  });
+
+  // Scan installed local agents button
+  document.getElementById('btn-scan-agents')?.addEventListener('click', () => {
+    routingMounted = false;
+    void fetchSnapshot(undefined, true).then(() => showToast(T().toastScanned));
+  });
+
+  // Manual Agent Registration switches
+  viewHostEl.querySelectorAll<HTMLInputElement>('[data-reg-toggle]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      if (!snapshot) return;
+      const extId = cb.dataset.regToggle as ExternalAgentId;
+      const current = new Set<ExternalAgentId>(snapshot.settings.registeredAgents);
+      if (cb.checked) current.add(extId);
+      else current.delete(extId);
+      void saveSettingsPatch({ registeredAgents: Array.from(current) });
+    });
+  });
+
+  // Inline custom CLI path editor
+  viewHostEl.querySelectorAll<HTMLElement>('[data-edit-path]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const extId = btn.dataset.editPath as ExternalAgentId;
+      editingPathAgent = editingPathAgent === extId ? null : extId;
+      routingMounted = false;
+      renderRoutingView();
+    });
+  });
+
+  viewHostEl.querySelectorAll<HTMLElement>('[data-cancel-path]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      editingPathAgent = null;
+      routingMounted = false;
+      renderRoutingView();
+    });
+  });
+
+  viewHostEl.querySelectorAll<HTMLElement>('[data-save-path]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!snapshot) return;
+      const extId = btn.dataset.savePath as ExternalAgentId;
+      const inp = document.getElementById(`cfg-path-input-${extId}`) as HTMLInputElement | null;
+      const nextOverrides = { ...(snapshot.settings.agentBinaryOverrides ?? {}) };
+      const val = inp?.value.trim() ?? '';
+      if (val) nextOverrides[extId] = val;
+      else delete nextOverrides[extId];
+      editingPathAgent = null;
+      void saveSettingsPatch({ agentBinaryOverrides: nextOverrides });
+    });
   });
 }
 
@@ -3157,11 +3714,13 @@ async function handleDispatchSubmit(): Promise<void> {
   } else if (dispatchTab === 'parallel') {
     const prompt = dispatchDraft.prompt.trim();
     if (!prompt) return;
-    const targets: BuiltInAgentId[] = [];
-    if (dispatchDraft.parallelCodex) targets.push('codex');
-    if (dispatchDraft.parallelDsh) targets.push('dsh');
-    if (dispatchDraft.parallelAgy) targets.push('antigravity');
-    if (targets.length === 0) return;
+    const targets: BuiltInAgentId[] = [dispatchDraft.parallelPrimary];
+    if (
+      dispatchDraft.parallelSecondary &&
+      dispatchDraft.parallelSecondary !== dispatchDraft.parallelPrimary
+    ) {
+      targets.push(dispatchDraft.parallelSecondary);
+    }
     toolArgs = {
       mode: 'batch',
       batch_title: `${targets.map(agentShortLabel).join(' + ')}`,
@@ -3172,7 +3731,7 @@ async function handleDispatchSubmit(): Promise<void> {
         title: `${agentShortLabel(ag)} · ${prompt.slice(0, 36)}`,
         agent: ag,
         permission_mode: dispatchDraft.permissionMode,
-        ...(ag === 'codex' && dispatchDraft.worktree ? { worktree: true } : {}),
+        ...((ag === 'codex' || ag === 'hermes') && dispatchDraft.worktree ? { worktree: true } : {}),
       })),
     };
   } else if (dispatchTab === 'single') {

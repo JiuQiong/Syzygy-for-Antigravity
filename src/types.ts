@@ -1,22 +1,108 @@
-export type BuiltInAgentId = 'antigravity' | 'codex' | 'dsh';
+export type HostAgentId = 'antigravity';
+
+export type GenericCliAgentId =
+  | 'opencode'
+  | 'grok-build'
+  | 'muse-code'
+  | 'zocode'
+  | 'kimi-work'
+  | 'qoder'
+  | 'hermes'
+  | 'cursor'
+  | 'minimax-code';
+
+export type ExternalAgentId = 'codex' | 'dsh' | GenericCliAgentId;
+export type BuiltInAgentId = HostAgentId | ExternalAgentId;
 export type AgentId = BuiltInAgentId | (string & {});
 export type UiLanguage = 'zh' | 'en';
 
 export type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
 export type PermissionMode = 'read-only' | 'workspace-write' | 'danger-full-access';
 export type ApprovalPolicy = 'never' | 'ask';
-export type ComplexityLevel = 'high' | 'low';
+export type ComplexityLevel = 'high' | 'medium' | 'low';
 
 export type RoutingMode = 'complexity' | 'fixed';
-export type RouteTarget =
-  | 'antigravity'
-  | 'codex'
-  | 'dsh'
-  | 'codex+dsh'
-  | 'antigravity+codex'
-  | 'antigravity+dsh';
+
+/**
+ * Single agent ID ("antigravity", "codex", "opencode", ...) or dual-agent parallel pair ("codex+dsh", "opencode+cursor").
+ * Maximum 2 distinct agents are supported; 3+ agents are not allowed.
+ */
+export type RouteTarget = string;
 
 export type LimitExceededPolicy = 'block' | 'fallback' | 'warn';
+
+export const HOST_AGENT_ID: HostAgentId = 'antigravity';
+
+export const GENERIC_CLI_AGENT_IDS: readonly GenericCliAgentId[] = [
+  'opencode',
+  'grok-build',
+  'muse-code',
+  'zocode',
+  'kimi-work',
+  'qoder',
+  'hermes',
+  'cursor',
+  'minimax-code',
+] as const;
+
+export const EXTERNAL_AGENT_IDS: readonly ExternalAgentId[] = [
+  'codex',
+  'dsh',
+  ...GENERIC_CLI_AGENT_IDS,
+] as const;
+
+export const ALL_AGENT_IDS: readonly BuiltInAgentId[] = [
+  HOST_AGENT_ID,
+  ...EXTERNAL_AGENT_IDS,
+] as const;
+
+const ALL_AGENT_SET = new Set<string>(ALL_AGENT_IDS);
+const EXTERNAL_AGENT_SET = new Set<string>(EXTERNAL_AGENT_IDS);
+const GENERIC_CLI_SET = new Set<string>(GENERIC_CLI_AGENT_IDS);
+
+export function isBuiltInAgentId(id: string): id is BuiltInAgentId {
+  return ALL_AGENT_SET.has(id);
+}
+
+export function isExternalAgentId(id: string): id is ExternalAgentId {
+  return EXTERNAL_AGENT_SET.has(id);
+}
+
+export function isGenericCliAgentId(id: string): id is GenericCliAgentId {
+  return GENERIC_CLI_SET.has(id);
+}
+
+export function isUnsupportedBlockedAgent(id: string): boolean {
+  const n = String(id ?? '').trim().toLowerCase();
+  return n === 'claude' || n === 'claude-code' || n.includes('claude-code');
+}
+
+/**
+ * Parse a RouteTarget ("a" or "a+b") into at most 2 distinct valid BuiltInAgentIds.
+ */
+export function parseRouteTarget(target: string | undefined | null): BuiltInAgentId[] {
+  if (!target || typeof target !== 'string') return ['antigravity'];
+  const parts = target
+    .split('+')
+    .map((s) => s.trim().toLowerCase())
+    .filter((s): s is BuiltInAgentId => isBuiltInAgentId(s));
+  const unique: BuiltInAgentId[] = [];
+  for (const p of parts) {
+    if (!unique.includes(p)) unique.push(p);
+    if (unique.length >= 2) break;
+  }
+  return unique.length > 0 ? unique : ['antigravity'];
+}
+
+export function formatRouteTarget(
+  primary: BuiltInAgentId,
+  secondary?: BuiltInAgentId | '' | null,
+): RouteTarget {
+  if (!secondary || secondary === primary || !isBuiltInAgentId(secondary)) {
+    return primary;
+  }
+  return `${primary}+${secondary}`;
+}
 
 export interface UsageTotals {
   inputTokens: number;
@@ -135,6 +221,7 @@ export interface SyzygyJob {
   batchTitle: string | null;
   handoffFromJobId: string | null;
   hostManaged: boolean;
+  costUsd?: number | null;
   createdAt: number;
   startedAt: number | null;
   completedAt: number | null;
@@ -171,6 +258,7 @@ export interface JobSummary {
   batchTitle: string | null;
   handoffFromJobId: string | null;
   hostManaged: boolean;
+  costUsd?: number | null;
   createdAt: number;
   startedAt: number | null;
   completedAt: number | null;
@@ -218,6 +306,30 @@ export interface AntigravityModelInfo {
 export interface AntigravityModelsState {
   defaultModel: string;
   models: AntigravityModelInfo[];
+}
+
+export interface GenericAgentModelInfo {
+  id: string;
+  displayName: string;
+  supportedReasoningLevels: string[];
+  defaultReasoningLevel: string | null;
+}
+
+export interface GenericAgentModelsState {
+  defaultModel: string;
+  models: GenericAgentModelInfo[];
+}
+
+export interface GenericAgentUsageState {
+  todayDate: string;
+  todayJobs: number;
+  todayTokens: number;
+  todayCostUsd: number;
+  monthPrefix: string;
+  monthJobs: number;
+  monthTokens: number;
+  monthCostUsd: number;
+  updatedAt: number;
 }
 
 export interface CodexModelInfo {
@@ -325,9 +437,17 @@ export interface LocalAgentSession {
   linkedJobId: string | null;
 }
 
+export interface AgentModelPreference {
+  provider?: string;
+  model?: string;
+  reasoningEffort?: string;
+}
+
 export interface ComplexityRouteSlot {
   target: RouteTarget;
   permissionMode: PermissionMode;
+  agentModels: Partial<Record<BuiltInAgentId, AgentModelPreference>>;
+  /** Legacy v1 convenience fields kept in sync for backward compatibility */
   antigravityModel: string;
   antigravityReasoningEffort: string;
   codexModel: string;
@@ -355,20 +475,38 @@ export interface DshLimitConfig {
   minBalance: number | null;
 }
 
+export interface GenericCliLimitConfig {
+  enabled: boolean;
+  /** Max allowed jobs per calendar day, null = unlimited */
+  maxDailyJobs: number | null;
+  /** Max allowed total tokens per calendar day, null = unlimited */
+  maxDailyTokens: number | null;
+  /** Max allowed reported USD cost per calendar day, null = unlimited */
+  maxDailyCostUsd: number | null;
+}
+
 export interface UsageGuardSettings {
   enabled: boolean;
   onLimitExceeded: LimitExceededPolicy;
   fallbackOrder: BuiltInAgentId[];
   codex: CodexLimitConfig;
   dsh: DshLimitConfig;
+  cliAgents: Partial<Record<GenericCliAgentId, GenericCliLimitConfig>>;
 }
 
 export interface SyzygySettings {
   version: number;
   language: UiLanguage;
+  /** External agents explicitly enabled & registered by the user (Antigravity is always active). */
+  registeredAgents: ExternalAgentId[];
+  /** Optional custom CLI binary path overrides per external agent. */
+  agentBinaryOverrides: Partial<Record<ExternalAgentId, string>>;
   routingMode: RoutingMode;
-  defaultAgent: BuiltInAgentId;
+  /** Single agent or dual parallel pair (Slot 1 + optional Slot 2). */
+  defaultAgent: RouteTarget;
   defaultPermissionMode: PermissionMode;
+  defaultAgentModels: Partial<Record<BuiltInAgentId, AgentModelPreference>>;
+  /** Legacy v1 convenience fields kept in sync */
   defaultAntigravityModel: string;
   defaultAntigravityReasoningEffort: string;
   defaultCodexModel: string;
@@ -378,6 +516,7 @@ export interface SyzygySettings {
   defaultDshReasoningEffort: string;
   complexityRoutes: {
     high: ComplexityRouteSlot;
+    medium: ComplexityRouteSlot;
     low: ComplexityRouteSlot;
   };
   complexityGuidance: string;
@@ -395,11 +534,20 @@ export interface UsageLimitCheckResult {
 }
 
 export interface AgentHealthSnapshot {
-  id: AgentId;
+  id: BuiltInAgentId;
   displayName: string;
+  shortName: string;
+  vendor: string;
   kind: 'host' | 'cli';
+  /** Whether the user manually enabled/registered this agent in Syzygy. */
+  registered: boolean;
+  /** Whether a usable CLI binary / host runtime was detected on this machine. */
+  installed: boolean;
+  /** True when registered AND installed/connected. */
   available: boolean;
   binaryPath: string | null;
+  binaryOverride: string | null;
+  cliCommandHint: string;
   version: string | null;
   modelCount: number;
   defaultModelLabel: string;
@@ -407,12 +555,15 @@ export interface AgentHealthSnapshot {
   runningJobs: number;
   completedJobs: number;
   activeInRouting: boolean;
+  limitMode: 'host' | 'codex-quota' | 'dsh-budget' | 'cli-usage';
   limitStatus: UsageLimitCheckResult;
   antigravityModels?: AntigravityModelsState;
   codexModels?: CodexModelsState;
   codexQuota?: CodexQuotaState | null;
   dshModels?: DshModelsState;
   dshUsage?: DshUsageState | null;
+  genericModels?: GenericAgentModelsState;
+  genericUsage?: GenericAgentUsageState | null;
 }
 
 export interface TelemetryPoint {
@@ -428,11 +579,8 @@ export interface DashboardSnapshot {
   serverTime: number;
   defaultWorkspace: string;
   settings: SyzygySettings;
-  agents: {
-    antigravity: AgentHealthSnapshot;
-    codex: AgentHealthSnapshot;
-    dsh: AgentHealthSnapshot;
-  };
+  registeredAgentIds: BuiltInAgentId[];
+  agents: Record<BuiltInAgentId, AgentHealthSnapshot>;
   hiddenSessionTotal: number;
   global: GlobalMetrics;
   byAgent: Record<BuiltInAgentId, GlobalMetrics>;

@@ -14,7 +14,8 @@ import { AdapterRegistry } from './adapters/registry.js';
 import { SyzygyRouter } from './router.js';
 import { SettingsStore } from './settings.js';
 import { JobStore } from './store.js';
-import type {
+import {
+  ALL_AGENT_IDS,
   ApprovalPolicy,
   BuiltInAgentId,
   ComplexityLevel,
@@ -66,7 +67,8 @@ function formatUsageLine(job: SyzygyJob): string {
   if (job.hostManaged) return 'Host Managed (Antigravity)';
   const u = job.usage;
   const hit = u.cacheHitRate !== null ? `${u.cacheHitRate.toFixed(1)}%` : 'N/A';
-  return `input=${u.inputTokens.toLocaleString()}, cached=${u.cachedInputTokens.toLocaleString()} (${hit}), output=${u.outputTokens.toLocaleString()}, reasoning=${u.reasoningOutputTokens.toLocaleString()}`;
+  const cost = job.costUsd && job.costUsd > 0 ? `, cost=$${job.costUsd.toFixed(4)}` : '';
+  return `input=${u.inputTokens.toLocaleString()}, cached=${u.cachedInputTokens.toLocaleString()} (${hit}), output=${u.outputTokens.toLocaleString()}, reasoning=${u.reasoningOutputTokens.toLocaleString()}${cost}`;
 }
 
 function formatJobReport(job: SyzygyJob, includeOutput = true): string {
@@ -114,7 +116,17 @@ const { dataDir, defaultCwd } = parseCliArgs(process.argv.slice(2));
 const settingsStore = new SettingsStore(dataDir);
 const store = new JobStore(dataDir, defaultCwd);
 const registry = new AdapterRegistry(store);
-registry.codex.backfillExistingJobs();
+
+// Sync ONLY manually registered external agents from persisted settings (v2.0: zero auto-registration)
+const initialSettings = settingsStore.getSettings();
+registry.syncRegisteredAgents(
+  initialSettings.registeredAgents,
+  initialSettings.agentBinaryOverrides,
+);
+if (registry.isRegistered('codex')) {
+  registry.codex.backfillExistingJobs();
+}
+
 const router = new SyzygyRouter(registry, settingsStore, store);
 
 function buildDashboardSnapshot(
@@ -125,13 +137,21 @@ function buildDashboardSnapshot(
 ): DashboardSnapshot {
   registry.syncAllActive();
   const settings = settingsStore.getSettings();
-  const agents = registry.getBuiltInHealthSnapshots(settings.usageGuard, forceRefresh);
-  return store.buildSnapshot(selectedJobId, selectedBatchId, settings, agents, limit);
+  const agents = registry.getAllHealthSnapshots(settings.usageGuard, forceRefresh);
+  const registeredAgentIds = registry.listRegisteredIds();
+  return store.buildSnapshot(
+    selectedJobId,
+    selectedBatchId,
+    settings,
+    agents,
+    registeredAgentIds,
+    limit,
+  );
 }
 
 const server = new McpServer({
   name: 'syzygy',
-  version: '1.0.0',
+  version: '2.0.0',
 });
 
 // 1. UI HTML Resource (read fresh per request)
@@ -141,7 +161,7 @@ registerAppResource(
   APP_URI,
   {
     description:
-      'Argus-inspired multi-agent orchestration, complexity routing, usage guardrails, and telemetry dashboard for Antigravity, Codex CLI, and DeepSeek Harness.',
+      'Argus-inspired multi-agent orchestration, High/Medium/Low complexity routing, manual agent registration, usage guardrails, and telemetry dashboard for Google Antigravity.',
     mimeType: RESOURCE_MIME_TYPE,
     _meta: {
       ui: { prefersBorder: false },
@@ -166,7 +186,7 @@ registerAppTool(
   {
     title: 'Syzygy',
     description:
-      'Open or refresh the Syzygy Argus dashboard in the Antigravity side pane to monitor Antigravity/Codex/DSH jobs, manage complexity routing (High/Low) and usage limits, compare parallel batches, or run blueprints.',
+      'Open or refresh the Syzygy dashboard in the Antigravity side pane to monitor multi-agent jobs, manage High/Medium/Low complexity routing, manually register installed CLI agents, configure usage limits, or compare parallel batches.',
     inputSchema: {
       job_id: z.string().optional().describe('Optional job ID to focus.'),
       batch_id: z.string().optional().describe('Optional parallel batch ID to compare side-by-side.'),
@@ -192,8 +212,8 @@ registerAppTool(
     const modeDesc =
       s.routingMode === 'fixed'
         ? `固定默认: ${s.defaultAgent}`
-        : `复杂度路由: HIGH→${s.complexityRoutes.high.target}, LOW→${s.complexityRoutes.low.target}`;
-    const summary = `Syzygy 面板已打开（${modeDesc} · 用量限制: ${s.usageGuard.enabled ? '开启' : '关闭'}）。当前 ${snapshot.global.runningJobs} 运行中 / 共 ${snapshot.global.totalJobs} 任务。`;
+        : `复杂度路由: H→${s.complexityRoutes.high.target}, M→${s.complexityRoutes.medium.target}, L→${s.complexityRoutes.low.target}`;
+    const summary = `Syzygy v2.0 面板已打开（已注册 ${snapshot.registeredAgentIds.join(', ')} · ${modeDesc} · 用量限制: ${s.usageGuard.enabled ? '开启' : '关闭'}）。当前 ${snapshot.global.runningJobs} 运行中 / 共 ${snapshot.global.totalJobs} 任务。`;
     return {
       content: [{ type: 'text', text: summary }],
       structuredContent: {
@@ -207,42 +227,43 @@ registerAppTool(
 
 const permissionEnum = z.enum(['read-only', 'workspace-write', 'danger-full-access']);
 const approvalEnum = z.enum(['never', 'ask']);
-const complexityEnum = z.enum(['high', 'low']);
-const routeTargetEnum = z.enum([
-  'auto',
-  'antigravity',
-  'codex',
-  'dsh',
-  'codex+dsh',
-  'antigravity+codex',
-  'antigravity+dsh',
-]);
-const builtInAgentEnum = z.enum(['antigravity', 'codex', 'dsh']);
+const complexityEnum = z.enum(['high', 'medium', 'low']);
+const builtInAgentEnum = z.enum(ALL_AGENT_IDS as [BuiltInAgentId, ...BuiltInAgentId[]]);
+const routeTargetSchema = z
+  .string()
+  .min(1)
+  .describe(
+    'Target agent ID ("auto", "antigravity", "codex", "dsh", "opencode", "grok-build", "muse-code", "zocode", "kimi-work", "qoder", "hermes", "cursor", "minimax-code") or dual-agent parallel pair "agent1+agent2" (max 2 agents; Claude Code is not supported).',
+  );
 
-// 3. Read current persisted routing & usage limit configuration
+// 3. Read current persisted routing, registration, and usage limit configuration
 server.registerTool(
   'syzygy_get_config',
   {
-    title: 'Get Syzygy Routing & Usage Config',
+    title: 'Get Syzygy Routing, Registration & Usage Config',
     description:
-      'Read the current user-saved Syzygy routing mode (complexity High/Low vs fixed default agent), complexity classification guidance, usage guard switch/limits, and live Codex/DSH health & quota snapshots. Always call this before dispatching when the user did not explicitly name a specific agent.',
+      'Read the current user-saved Syzygy registered agents, routing mode (High/Medium/Low complexity vs fixed default), complexity classification guidance, usage guard switch/limits, and live agent health snapshots. Always call this before dispatching when the user did not explicitly name a specific agent.',
     inputSchema: {
       force_refresh: z.boolean().optional(),
     },
   },
   async (args) => {
     const settings = settingsStore.getSettings();
-    const agents = registry.getBuiltInHealthSnapshots(settings.usageGuard, Boolean(args?.force_refresh));
+    const agents = registry.getAllHealthSnapshots(settings.usageGuard, Boolean(args?.force_refresh));
+    const registeredIds = registry.listRegisteredIds();
     const lines = [
+      `Registered Agents (${registeredIds.length}): ${registeredIds.join(', ')}`,
       `Routing Mode: ${settings.routingMode}`,
       `Fixed Default Agent: ${settings.defaultAgent} (permission=${settings.defaultPermissionMode})`,
-      `Complexity HIGH -> ${settings.complexityRoutes.high.target} (permission=${settings.complexityRoutes.high.permissionMode}${settings.complexityRoutes.high.codexModel ? `, codexModel=${settings.complexityRoutes.high.codexModel}` : ''}${settings.complexityRoutes.high.dshModel ? `, dsh=${settings.complexityRoutes.high.dshProvider || 'default'}/${settings.complexityRoutes.high.dshModel}` : ''})`,
-      `Complexity LOW  -> ${settings.complexityRoutes.low.target} (permission=${settings.complexityRoutes.low.permissionMode}${settings.complexityRoutes.low.codexModel ? `, codexModel=${settings.complexityRoutes.low.codexModel}` : ''}${settings.complexityRoutes.low.dshModel ? `, dsh=${settings.complexityRoutes.low.dshProvider || 'default'}/${settings.complexityRoutes.low.dshModel}` : ''})`,
+      `Complexity HIGH   -> ${settings.complexityRoutes.high.target} (permission=${settings.complexityRoutes.high.permissionMode})`,
+      `Complexity MEDIUM -> ${settings.complexityRoutes.medium.target} (permission=${settings.complexityRoutes.medium.permissionMode})`,
+      `Complexity LOW    -> ${settings.complexityRoutes.low.target} (permission=${settings.complexityRoutes.low.permissionMode})`,
       `Complexity Guidance: ${settings.complexityGuidance}`,
       `Usage Guard: ${settings.usageGuard.enabled ? `ENABLED (policy=${settings.usageGuard.onLimitExceeded})` : 'DISABLED'}`,
-      `- Antigravity: ${agents.antigravity.limitStatus.summary}`,
-      `- Codex: ${agents.codex.defaultModelLabel} | ${agents.codex.limitStatus.summary}`,
-      `- DSH: ${agents.dsh.defaultModelLabel} | ${agents.dsh.limitStatus.summary}`,
+      ...registeredIds.map((id) => {
+        const a = agents[id];
+        return `- ${a.displayName} (${id}): ${a.available ? 'connected' : 'offline'} | ${a.defaultModelLabel} | ${a.limitStatus.summary}`;
+      }),
     ];
     return {
       content: [{ type: 'text', text: lines.join('\n') }],
@@ -250,35 +271,38 @@ server.registerTool(
   },
 );
 
-// 4. Unified dispatch tool (supports auto complexity routing, explicit single agent, or multi-agent target)
+// 4. Unified dispatch tool (supports auto High/Medium/Low routing, single agent, or dual-agent parallel target)
 registerAppTool(
   server,
   'syzygy_dispatch',
   {
     title: 'Dispatch Syzygy Task',
     description:
-      'ONLY call when the user explicitly requests using Syzygy, Codex, DSH, or multi-agent / complexity-routed dispatch. Routes a task to Antigravity, Codex, DSH, or parallel combinations according to explicit `agent` or saved High/Low complexity routing, enforcing usage limits when enabled.',
+      'ONLY call when the user explicitly requests using Syzygy, external CLI agents, or multi-agent / complexity-routed dispatch. Routes a task to registered agents (single or dual-agent parallel) according to explicit `agent` or saved High/Medium/Low complexity routing, enforcing usage limits when enabled.',
     inputSchema: {
       prompt: z.string().min(1).describe('Task instructions.'),
       title: z.string().optional().describe('Short readable task title.'),
       cwd: z.string().optional().describe('Working directory path.'),
-      agent: routeTargetEnum
-        .optional()
-        .describe('Target agent or "auto" (default) to follow saved Syzygy routing settings.'),
+      agent: routeTargetSchema.optional(),
       complexity: complexityEnum
         .optional()
-        .describe('Task complexity: "high" (deep design/architecture/thinking) or "low" (clear target execution: coding/docs/tests).'),
+        .describe(
+          'Task complexity: "high" (deep design/architecture/thinking), "medium" (multi-file feature/refactor with balanced trade-offs), or "low" (clear-target execution: coding/docs/tests).',
+        ),
       routing_reason: z
         .string()
         .optional()
         .describe('Brief explanation of why this complexity/agent was chosen.'),
       permission_mode: permissionEnum.optional(),
       approval_policy: approvalEnum.optional().describe('DSH approval policy (default never).'),
-      provider: z.string().optional().describe('Optional DSH provider override.'),
+      provider: z.string().optional().describe('Optional provider override (e.g. DSH).'),
       model: z.string().optional().describe('Optional model override.'),
-      reasoning_effort: z.string().optional().describe('Optional thinking/reasoning effort override (e.g. low, medium, high, xhigh).'),
+      reasoning_effort: z
+        .string()
+        .optional()
+        .describe('Optional thinking/reasoning effort override (e.g. low, medium, high, xhigh).'),
       ephemeral: z.boolean().optional().describe('Codex --ephemeral flag.'),
-      worktree: z.boolean().optional().describe('Codex --worktree isolated Git worktree flag.'),
+      worktree: z.boolean().optional().describe('Isolated Git worktree flag (Codex / Hermes).'),
       add_dirs: z.array(z.string().min(1)).optional().describe('DSH --add-dir extra writable paths.'),
       bypass_limit: z
         .boolean()
@@ -369,14 +393,14 @@ registerAppTool(
   },
 );
 
-// 5. Parallel batch dispatch (for concurrent High+Low splits or multi-agent comparisons)
+// 5. Parallel batch dispatch
 registerAppTool(
   server,
   'syzygy_dispatch_batch',
   {
     title: 'Dispatch Parallel Syzygy Batch',
     description:
-      'Dispatch multiple tasks concurrently in one grouped batch (e.g. a High-complexity task + Low-complexity task simultaneously, or dual-review across Codex and DSH).',
+      'Dispatch multiple tasks concurrently in one grouped batch (e.g. High + Medium/Low subtasks simultaneously, or dual-agent parallel comparison).',
     inputSchema: {
       batch_title: z.string().optional().describe('Overall batch title shown in Syzygy.'),
       cwd: z.string().optional().describe('Default workspace path for tasks in this batch.'),
@@ -387,7 +411,7 @@ registerAppTool(
             prompt: z.string().min(1),
             title: z.string().optional(),
             cwd: z.string().optional(),
-            agent: routeTargetEnum.optional(),
+            agent: routeTargetSchema.optional(),
             complexity: complexityEnum.optional(),
             routing_reason: z.string().optional(),
             permission_mode: permissionEnum.optional(),
@@ -451,8 +475,7 @@ registerAppTool(
   'syzygy_resume',
   {
     title: 'Resume Syzygy Session',
-    description:
-      'Continue a previously completed Codex or DSH job/session reusing its prompt cache.',
+    description: 'Continue a previously completed agent job/session reusing its prompt cache.',
     inputSchema: {
       prompt: z.string().min(1),
       job_id: z.string().optional(),
@@ -520,7 +543,7 @@ server.registerTool(
   {
     title: 'Wait for Syzygy Job(s)',
     description:
-      'Wait for one or more running Codex/DSH jobs (by job_id, job_ids, or batch_id) to finish and return their consolidated reports.',
+      'Wait for one or more running external agent jobs (by job_id, job_ids, or batch_id) to finish and return their consolidated reports.',
     inputSchema: {
       job_id: z.string().optional(),
       job_ids: z.array(z.string().min(1)).optional(),
@@ -573,7 +596,8 @@ server.registerTool(
   'syzygy_get_job',
   {
     title: 'Get Syzygy Job Details',
-    description: 'Inspect current status, commands, tools, file changes, token usage, and response of a Syzygy job.',
+    description:
+      'Inspect current status, commands, tools, file changes, token usage, and response of a Syzygy job.',
     inputSchema: {
       job_id: z.string().min(1),
     },
@@ -592,7 +616,7 @@ server.registerTool(
   'syzygy_list_jobs',
   {
     title: 'List Syzygy Jobs',
-    description: 'List recent Syzygy jobs across Antigravity, Codex, and DSH with optional filters.',
+    description: 'List recent Syzygy jobs across all agents with optional filters.',
     inputSchema: {
       agent: builtInAgentEnum.optional(),
       complexity: complexityEnum.optional(),
@@ -665,13 +689,13 @@ server.registerTool(
   },
 );
 
-// 11. Antigravity host task tracker (so Antigravity's own High/Low work appears cleanly in Syzygy)
+// 11. Antigravity host task tracker
 server.registerTool(
   'syzygy_host_task',
   {
     title: 'Track Antigravity Host Task',
     description:
-      'Start, update, complete, or fail an Antigravity-executed task in Syzygy so host work is visible alongside Codex and DSH jobs in the dashboard and batch comparisons.',
+      'Start, update, complete, or fail an Antigravity-executed task in Syzygy so host work is visible alongside external agent jobs in the dashboard and batch comparisons.',
     inputSchema: {
       action: z.enum(['start', 'update', 'complete', 'fail']),
       job_id: z.string().optional().describe('Required for update/complete/fail.'),
@@ -696,7 +720,7 @@ server.registerTool(
         title: args.title,
         cwd: args.cwd,
         complexity: args.complexity as ComplexityLevel | undefined,
-        routingReason: args.routing_reason ?? 'Antigravity 主控直接执行',
+        routingReason: args.routing_reason ?? 'Antigravity 直接执行',
         batchId: args.batch_id ?? null,
       });
       return {
@@ -768,14 +792,18 @@ registerAppTool(
   'ui_update_settings',
   {
     title: 'UI Update Settings',
-    description: 'Persist Syzygy routing and usage limit settings to disk immediately.',
+    description: 'Persist Syzygy routing, manual agent registration, and usage limit settings to disk immediately.',
     inputSchema: {
       settings: z.record(z.unknown()),
     },
     _meta: APP_ONLY_META,
   },
   async (args) => {
-    settingsStore.updateSettings(args.settings as Partial<SyzygySettings>);
+    const updated = settingsStore.updateSettings(args.settings as Partial<SyzygySettings>);
+    registry.syncRegisteredAgents(updated.registeredAgents, updated.agentBinaryOverrides);
+    if (registry.isRegistered('codex')) {
+      registry.codex.backfillExistingJobs();
+    }
     const snapshot = buildDashboardSnapshot(null, null, 40, true);
     return {
       content: [{ type: 'text', text: 'saved' }],
@@ -795,7 +823,7 @@ registerAppTool(
       prompt: z.string().optional(),
       title: z.string().optional(),
       cwd: z.string().optional(),
-      agent: routeTargetEnum.optional(),
+      agent: routeTargetSchema.optional(),
       complexity: complexityEnum.optional(),
       routing_reason: z.string().optional(),
       permission_mode: permissionEnum.optional(),
@@ -814,7 +842,7 @@ registerAppTool(
             prompt: z.string().min(1),
             title: z.string().optional(),
             cwd: z.string().optional(),
-            agent: routeTargetEnum.optional(),
+            agent: routeTargetSchema.optional(),
             complexity: complexityEnum.optional(),
             routing_reason: z.string().optional(),
             permission_mode: permissionEnum.optional(),
@@ -843,6 +871,7 @@ registerAppTool(
               permissionMode: t.permission_mode as PermissionMode | undefined,
               provider: t.provider,
               model: t.model,
+              reasoningEffort: t.reasoning_effort,
               worktree: t.worktree,
               addDirs: t.add_dirs,
             })),
@@ -894,7 +923,7 @@ registerAppTool(
   'ui_handoff_job',
   {
     title: 'UI Cross-Agent Handoff',
-    description: 'Hand off a finished job context to another agent.',
+    description: 'Hand off a finished job context to another registered agent.',
     inputSchema: {
       source_job_id: z.string().min(1),
       target_agent: builtInAgentEnum,
@@ -1017,10 +1046,10 @@ registerAppTool(
   async (args) => {
     const scope = args?.agent ?? 'all';
     const sessions: LocalAgentSession[] = [];
-    if (scope === 'all' || scope === 'codex') {
+    if ((scope === 'all' || scope === 'codex') && registry.isRegistered('codex')) {
       sessions.push(...registry.codex.listLocalSessions());
     }
-    if (scope === 'all' || scope === 'dsh') {
+    if ((scope === 'all' || scope === 'dsh') && registry.isRegistered('dsh')) {
       sessions.push(...registry.dsh.listLocalSessions());
     }
     sessions.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -1053,8 +1082,8 @@ registerAppTool(
     const adapter = args.agent === 'codex' ? registry.codex : registry.dsh;
     const result = adapter.deleteLocalSessions(args.session_ids);
     const sessions: LocalAgentSession[] = [
-      ...registry.codex.listLocalSessions(),
-      ...registry.dsh.listLocalSessions(),
+      ...(registry.isRegistered('codex') ? registry.codex.listLocalSessions() : []),
+      ...(registry.isRegistered('dsh') ? registry.dsh.listLocalSessions() : []),
     ].sort((a, b) => b.updatedAt - a.updatedAt);
     const totalBytes = sessions.reduce((acc, s) => acc + s.diskBytes, 0);
     const snapshot = buildDashboardSnapshot(null, null, 40, true);

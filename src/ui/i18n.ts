@@ -24,6 +24,7 @@ export interface I18nStrings {
   agentStateWorking: string;
   agentStateActive: string;
   agentStateIdle: string;
+  agentStateOffline: string;
   quota5h: string;
   quota7d: string;
   quotaUsed: string;
@@ -36,6 +37,10 @@ export interface I18nStrings {
   dshToday: string;
   dshMonth: string;
   dshNoUsage: string;
+  cliTodayJobs: string;
+  cliTodayTok: string;
+  cliMonthJobs: string;
+  cliTodayCost: string;
   agyHostManaged: string;
   agyCompletedJobs: string;
   kpiCacheHit: string;
@@ -116,6 +121,7 @@ export interface I18nStrings {
   dispatchCompMode: string;
   dispatchTargetAgent: string;
   dispatchHighOpt: string;
+  dispatchMediumOpt: string;
   dispatchLowOpt: string;
   dispatchBlueprintTopic: string;
   dispatchBlueprintPlaceholder: string;
@@ -125,10 +131,12 @@ export interface I18nStrings {
   settingsModeComplexity: string;
   settingsModeFixed: string;
   settingsHighTitle: string;
+  settingsMediumTitle: string;
   settingsLowTitle: string;
   settingsFixedTitle: string;
-  settingsAssignAgent: string;
-  settingsDefaultAgent: string;
+  settingsPrimaryAgent: string;
+  settingsSecondaryAgent: string;
+  settingsSecondaryNone: string;
   settingsDefaultPerm: string;
   settingsGuidanceLabel: string;
   settingsLimitsTitle: string;
@@ -137,6 +145,7 @@ export interface I18nStrings {
   settingsLimitsSwitchOn: string;
   settingsLimitsSwitchOff: string;
   settingsLimitPolicy: string;
+  settingsLimitsNoConnected: string;
   policyBlock: string;
   policyFallback: string;
   policyWarn: string;
@@ -147,12 +156,24 @@ export interface I18nStrings {
   settingsDshDayCap: string;
   settingsDshMonthCap: string;
   settingsDshMinBal: string;
+  settingsCliDayJobsCap: string;
+  settingsCliDayTokCap: string;
+  settingsCliDayCostCap: string;
   settingsCurrentReadout: string;
   settingsSwitchOn: string;
   settingsSwitchOff: string;
   settingsRegisteredAgents: string;
+  settingsScanInstalled: string;
+  settingsManualRegNote: string;
+  statusInstalled: string;
+  statusNotInstalled: string;
+  statusAlwaysOn: string;
+  statusRegistered: string;
+  statusUnregistered: string;
   colAgent: string;
   colType: string;
+  colInstallStatus: string;
+  colRegisterSwitch: string;
   colDefaultModel: string;
   colModelCount: string;
   colLimitStatus: string;
@@ -163,6 +184,10 @@ export interface I18nStrings {
   colTotalTok: string;
   colCacheHit: string;
   colDuration: string;
+  btnEditPath: string;
+  btnSavePath: string;
+  pathPlaceholder: string;
+  unregisteredSuffix: string;
   typeHost: string;
   typeCli: string;
   convTitle: string;
@@ -178,6 +203,7 @@ export interface I18nStrings {
   searchPlaceholder: string;
   noMatchProcess: string;
   toastSaved: string;
+  toastScanned: string;
   toastDispatched: (n: number) => string;
   toastHandoffDone: (name: string) => string;
   toastAttached: string;
@@ -187,6 +213,7 @@ export interface I18nStrings {
   toastCleared: string;
   toastDeletedSessions: (n: number, agent: string) => string;
   parallelHint: string;
+  parallelNeedTwoHint: string;
 }
 
 const ZH: I18nStrings = {
@@ -213,6 +240,7 @@ const ZH: I18nStrings = {
   agentStateWorking: '工作中',
   agentStateActive: '已激活',
   agentStateIdle: '待命',
+  agentStateOffline: '未连接',
   quota5h: '5 小时额度',
   quota7d: '7 天额度',
   quotaUsed: '已用',
@@ -225,6 +253,10 @@ const ZH: I18nStrings = {
   dshToday: '今日费用',
   dshMonth: '本月费用',
   dshNoUsage: '暂无本地账单记录',
+  cliTodayJobs: '今日任务',
+  cliTodayTok: '今日 Token',
+  cliMonthJobs: '本月任务',
+  cliTodayCost: '今日费用',
   agyHostManaged: '宿主直执 · 无外部 CLI 计费',
   agyCompletedJobs: '累计完成',
   kpiCacheHit: '缓存命中率',
@@ -295,7 +327,7 @@ const ZH: I18nStrings = {
   labelBypassLimit: '本次临时跳过用量限制',
   dispatchTabSmart: '智能路由',
   dispatchTabSingle: '单 Agent',
-  dispatchTabParallel: '多 Agent 并行',
+  dispatchTabParallel: '双 Agent 并行',
   dispatchTabBlueprint: '编排预设',
   dispatchSubmit: '立即派发',
   dispatchSubmitting: '派发中…',
@@ -305,19 +337,22 @@ const ZH: I18nStrings = {
   dispatchCompMode: '复杂度路由',
   dispatchTargetAgent: '目标 Agent',
   dispatchHighOpt: 'HIGH · 深度设计 / 架构思考',
+  dispatchMediumOpt: 'MEDIUM · 多文件开发 / 模块重构（折中）',
   dispatchLowOpt: 'LOW · 目标明确的执行 / 编码 / 文档',
   dispatchBlueprintTopic: '编排目标 / 审查对象 / 需求描述',
   dispatchBlueprintPlaceholder: '输入要审查的模块、要设计的架构需求或要排查的问题…',
   resumePlaceholder: (agent, sid) => `基于 ${agent} Session ${sid}… 续聊（复用 Prompt 缓存）…`,
   resumeSubmit: '继续执行',
   settingsRoutingTitle: '调度策略与复杂度分配',
-  settingsModeComplexity: '复杂度智能路由 (High/Low)',
+  settingsModeComplexity: '复杂度智能路由 (High / Medium / Low)',
   settingsModeFixed: '固定默认 Agent',
   settingsHighTitle: 'HIGH 复杂度 · 深度设计与思考',
+  settingsMediumTitle: 'MEDIUM 复杂度 · 折中平衡',
   settingsLowTitle: 'LOW 复杂度 · 目标明确的执行',
   settingsFixedTitle: '固定默认 Agent',
-  settingsAssignAgent: '分配 Agent',
-  settingsDefaultAgent: '默认 Agent',
+  settingsPrimaryAgent: '主 Agent',
+  settingsSecondaryAgent: '并行 Agent（可选）',
+  settingsSecondaryNone: '无（单 Agent）',
   settingsDefaultPerm: '默认权限',
   settingsGuidanceLabel: 'Antigravity 复杂度判定偏好',
   settingsLimitsTitle: '用量限制',
@@ -326,6 +361,7 @@ const ZH: I18nStrings = {
   settingsLimitsSwitchOn: '总开关：开',
   settingsLimitsSwitchOff: '总开关：关',
   settingsLimitPolicy: '超限触发策略',
+  settingsLimitsNoConnected: '暂无已连接的外部 Agent。请在下方「Agent 注册与状态」中手动开启已安装的 Agent，连接后此处将自动显示对应限额设置。',
   policyBlock: '硬拦截（直接拒绝调用并报错提示）',
   policyFallback: '自动降级（切换至未超限 Agent）',
   policyWarn: '仅警告放行（标红预警但继续执行）',
@@ -336,12 +372,24 @@ const ZH: I18nStrings = {
   settingsDshDayCap: '当日费用上限 (留空不限)',
   settingsDshMonthCap: '本月费用上限 (留空不限)',
   settingsDshMinBal: '最低余额保护线 (留空不限)',
+  settingsCliDayJobsCap: '当日任务数上限 (留空不限)',
+  settingsCliDayTokCap: '当日 Token 上限 (留空不限)',
+  settingsCliDayCostCap: '当日费用上限 USD (留空不限)',
   settingsCurrentReadout: '当前读数：',
   settingsSwitchOn: '开',
   settingsSwitchOff: '关',
-  settingsRegisteredAgents: '已注册 Agent 状态',
+  settingsRegisteredAgents: 'Agent 注册与状态',
+  settingsScanInstalled: '扫描已安装 Agent',
+  settingsManualRegNote: '默认不自动注册外部 Agent；请手动开启已安装的 Agent，或配置自定义 CLI 路径后启用。不支持 Claude Code。',
+  statusInstalled: '已安装',
+  statusNotInstalled: '未安装',
+  statusAlwaysOn: '宿主内置',
+  statusRegistered: '已注册',
+  statusUnregistered: '未注册',
   colAgent: 'Agent',
-  colType: '类型',
+  colType: '厂商 / 类型',
+  colInstallStatus: '本机检测',
+  colRegisterSwitch: '启用注册',
   colDefaultModel: '默认模型',
   colModelCount: '可用模型',
   colLimitStatus: '限额状态',
@@ -352,6 +400,10 @@ const ZH: I18nStrings = {
   colTotalTok: '总 Token',
   colCacheHit: '缓存命中',
   colDuration: '耗时',
+  btnEditPath: '路径',
+  btnSavePath: '保存',
+  pathPlaceholder: '自定义 CLI 路径（留空自动检测）',
+  unregisteredSuffix: '（未注册）',
   typeHost: '宿主内置',
   typeCli: '本地 CLI',
   convTitle: '对话管理',
@@ -367,6 +419,7 @@ const ZH: I18nStrings = {
   searchPlaceholder: '按标题 / 工作区 / 模型筛选…',
   noMatchProcess: '没有匹配筛选条件的任务进程',
   toastSaved: '设置已保存',
+  toastScanned: '已完成本机已安装 Agent 扫描',
   toastDispatched: (n) => `已派发 ${n} 项任务`,
   toastHandoffDone: (name) => `已接力至 ${name}`,
   toastAttached: '已附到下次对话上下文',
@@ -375,7 +428,8 @@ const ZH: I18nStrings = {
   toastCancelled: '已发送终止信号',
   toastCleared: '已清理历史进程',
   toastDeletedSessions: (n, agent) => `已删除 ${n} 条 ${agent} 本地会话`,
-  parallelHint: '并行默认推荐只读或隔离',
+  parallelHint: '最多支持双 Agent 并行，推荐只读或隔离',
+  parallelNeedTwoHint: '可在下方两个框中选择 1~2 个已注册 Agent',
 };
 
 const EN: I18nStrings = {
@@ -402,6 +456,7 @@ const EN: I18nStrings = {
   agentStateWorking: 'Working',
   agentStateActive: 'Active',
   agentStateIdle: 'Idle',
+  agentStateOffline: 'Offline',
   quota5h: '5h Window',
   quota7d: '7d Window',
   quotaUsed: 'Used',
@@ -414,6 +469,10 @@ const EN: I18nStrings = {
   dshToday: 'Today',
   dshMonth: 'This Month',
   dshNoUsage: 'No local usage ledger yet',
+  cliTodayJobs: 'Today Jobs',
+  cliTodayTok: 'Today Tokens',
+  cliMonthJobs: 'Month Jobs',
+  cliTodayCost: 'Today Cost',
   agyHostManaged: 'Host Built-in · No external CLI billing',
   agyCompletedJobs: 'Completed',
   kpiCacheHit: 'Cache Hit Rate',
@@ -484,7 +543,7 @@ const EN: I18nStrings = {
   labelBypassLimit: 'Bypass usage limits for this run',
   dispatchTabSmart: 'Smart Route',
   dispatchTabSingle: 'Single Agent',
-  dispatchTabParallel: 'Parallel',
+  dispatchTabParallel: 'Dual Parallel',
   dispatchTabBlueprint: 'Blueprints',
   dispatchSubmit: 'Dispatch Now',
   dispatchSubmitting: 'Dispatching…',
@@ -494,19 +553,22 @@ const EN: I18nStrings = {
   dispatchCompMode: 'Complexity Routing',
   dispatchTargetAgent: 'Target Agent',
   dispatchHighOpt: 'HIGH · Deep design / architecture',
+  dispatchMediumOpt: 'MEDIUM · Multi-file features / refactors',
   dispatchLowOpt: 'LOW · Clear-target execution / coding / docs',
   dispatchBlueprintTopic: 'Target / Scope / Requirement',
   dispatchBlueprintPlaceholder: 'Describe the module to review, architecture to design, or issue to investigate…',
   resumePlaceholder: (agent, sid) => `Continue ${agent} session ${sid}… (reuses prompt cache)`,
   resumeSubmit: 'Resume',
   settingsRoutingTitle: 'Routing & Complexity Allocation',
-  settingsModeComplexity: 'Complexity Routing (High/Low)',
+  settingsModeComplexity: 'Complexity Routing (High / Medium / Low)',
   settingsModeFixed: 'Fixed Default Agent',
   settingsHighTitle: 'HIGH Complexity · Deep Design & Thinking',
+  settingsMediumTitle: 'MEDIUM Complexity · Balanced',
   settingsLowTitle: 'LOW Complexity · Clear-Target Execution',
   settingsFixedTitle: 'Fixed Default Agent',
-  settingsAssignAgent: 'Target Agent',
-  settingsDefaultAgent: 'Default Agent',
+  settingsPrimaryAgent: 'Primary Agent',
+  settingsSecondaryAgent: 'Parallel Agent (Optional)',
+  settingsSecondaryNone: 'None (Single Agent)',
   settingsDefaultPerm: 'Default Permission',
   settingsGuidanceLabel: 'Antigravity Complexity Classification Guidance',
   settingsLimitsTitle: 'Usage Limits',
@@ -515,6 +577,7 @@ const EN: I18nStrings = {
   settingsLimitsSwitchOn: 'Master: ON',
   settingsLimitsSwitchOff: 'Master: OFF',
   settingsLimitPolicy: 'On Limit Exceeded',
+  settingsLimitsNoConnected: 'No connected external agents yet. Manually enable installed agents in "Agent Registration & Status" below to configure their usage limits here.',
   policyBlock: 'Hard Block (reject dispatch with error)',
   policyFallback: 'Auto Fallback (switch to available agent)',
   policyWarn: 'Warn Only (allow with warning)',
@@ -525,12 +588,24 @@ const EN: I18nStrings = {
   settingsDshDayCap: 'Daily Cost Cap (empty = off)',
   settingsDshMonthCap: 'Monthly Cost Cap (empty = off)',
   settingsDshMinBal: 'Min Balance Floor (empty = off)',
+  settingsCliDayJobsCap: 'Daily Jobs Cap (empty = off)',
+  settingsCliDayTokCap: 'Daily Token Cap (empty = off)',
+  settingsCliDayCostCap: 'Daily Cost Cap USD (empty = off)',
   settingsCurrentReadout: 'Current: ',
   settingsSwitchOn: 'ON',
   settingsSwitchOff: 'OFF',
-  settingsRegisteredAgents: 'Registered Agent Status',
+  settingsRegisteredAgents: 'Agent Registration & Status',
+  settingsScanInstalled: 'Scan Installed',
+  settingsManualRegNote: 'External agents are not auto-registered. Manually toggle installed agents ON, or set a custom CLI path to enable. Claude Code is not supported.',
+  statusInstalled: 'Installed',
+  statusNotInstalled: 'Not Installed',
+  statusAlwaysOn: 'Built-in',
+  statusRegistered: 'Registered',
+  statusUnregistered: 'Off',
   colAgent: 'Agent',
-  colType: 'Type',
+  colType: 'Vendor / Type',
+  colInstallStatus: 'Local Install',
+  colRegisterSwitch: 'Enable',
   colDefaultModel: 'Default Model',
   colModelCount: 'Models',
   colLimitStatus: 'Limit Status',
@@ -541,6 +616,10 @@ const EN: I18nStrings = {
   colTotalTok: 'Total Tokens',
   colCacheHit: 'Cache Hit',
   colDuration: 'Duration',
+  btnEditPath: 'Path',
+  btnSavePath: 'Save',
+  pathPlaceholder: 'Custom CLI path (blank = auto)',
+  unregisteredSuffix: ' (Unregistered)',
   typeHost: 'Host Built-in',
   typeCli: 'Local CLI',
   convTitle: 'Conversations',
@@ -556,6 +635,7 @@ const EN: I18nStrings = {
   searchPlaceholder: 'Filter by title / workspace / model…',
   noMatchProcess: 'No processes match the current filter',
   toastSaved: 'Settings saved',
+  toastScanned: 'Scanned installed local agents',
   toastDispatched: (n) => `Dispatched ${n} job(s)`,
   toastHandoffDone: (name) => `Handed off to ${name}`,
   toastAttached: 'Attached to next chat message context',
@@ -564,7 +644,8 @@ const EN: I18nStrings = {
   toastCancelled: 'Termination signal sent',
   toastCleared: 'Finished processes cleared',
   toastDeletedSessions: (n, agent) => `Deleted ${n} ${agent} local session(s)`,
-  parallelHint: 'Read-only or isolated worktree recommended',
+  parallelHint: 'Up to 2 parallel agents; read-only or isolated recommended',
+  parallelNeedTwoHint: 'Pick 1–2 registered agents in the two slots below',
 };
 
 export function getStrings(lang: UiLanguage): I18nStrings {

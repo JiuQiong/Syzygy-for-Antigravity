@@ -15,8 +15,14 @@ export interface AgentAdapter {
   readonly kind: 'host' | 'cli';
 
   syncActiveJobs(): void;
-  getHealthSnapshot(guard: UsageGuardSettings, forceRefresh?: boolean): AgentHealthSnapshot;
+  getHealthSnapshot(
+    guard: UsageGuardSettings,
+    forceRefresh?: boolean,
+    registered?: boolean,
+  ): AgentHealthSnapshot;
   checkUsageLimit(guard: UsageGuardSettings, forceRefresh?: boolean): UsageLimitCheckResult;
+
+  setBinaryOverride?(binaryPath: string | null): void;
 
   dispatch(opts: DispatchOptions): SyzygyJob;
   resume(opts: ResumeOptions): SyzygyJob;

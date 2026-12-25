@@ -89,9 +89,10 @@ try {
   const initRes = await rpc('initialize', {
     protocolVersion: '2024-11-05',
     capabilities: {},
-    clientInfo: { name: 'syzygy-smoke', version: '1.0.0' },
+    clientInfo: { name: 'syzygy-smoke', version: '2.0.0' },
   });
   assert.equal(initRes.result?.serverInfo?.name, 'syzygy');
+  assert.equal(initRes.result?.serverInfo?.version, '2.0.0');
   child.stdin.write(
     `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} })}\n`,
   );
@@ -121,41 +122,71 @@ try {
   assert.ok(html.includes('Syzygy') && html.length > 10_000, 'UI HTML resource must be non-empty');
   console.log(`[PASS] resources/read ui://syzygy/dashboard.html (${html.length} chars)`);
 
+  // First-boot defaults: ONLY Antigravity registered (zero auto-registered external agents), H/M/L all Antigravity, Usage Guard OFF
   const cfgRes = await rpc('tools/call', { name: 'syzygy_get_config', arguments: {} });
   const cfgText = cfgRes.result?.content?.[0]?.text ?? '';
+  assert.ok(cfgText.includes('Registered Agents (1): antigravity'), `unexpected registered agents: ${cfgText}`);
   assert.ok(cfgText.includes('Fixed Default Agent: antigravity'));
-  assert.ok(cfgText.includes('Complexity HIGH -> antigravity'));
-  assert.ok(cfgText.includes('Complexity LOW  -> antigravity'));
+  assert.ok(cfgText.includes('Complexity HIGH   -> antigravity'));
+  assert.ok(cfgText.includes('Complexity MEDIUM -> antigravity'));
+  assert.ok(cfgText.includes('Complexity LOW    -> antigravity'));
   assert.ok(cfgText.includes('Usage Guard: DISABLED'));
-  console.log('[PASS] First-boot defaults (all Antigravity, Usage Limits OFF)');
+  console.log('[PASS] First-boot defaults (no auto-registration, H/M/L Antigravity, Limits OFF)');
 
+  // Dispatching an unregistered external agent must be rejected clearly
+  const unregRes = await rpc('tools/call', {
+    name: 'syzygy_dispatch',
+    arguments: { prompt: 'hello', agent: 'opencode', cwd: repoRoot },
+  });
+  const unregText = unregRes.result?.content?.[0]?.text ?? unregRes.error?.message ?? '';
+  assert.ok(
+    unregRes.result?.isError || unregRes.error || unregText.includes('not registered'),
+    'unregistered agent should be rejected',
+  );
+  console.log('[PASS] Unregistered external agent dispatch rejected');
+
+  // Claude Code must be strictly rejected
+  const claudeRes = await rpc('tools/call', {
+    name: 'syzygy_dispatch',
+    arguments: { prompt: 'hello', agent: 'claude-code', cwd: repoRoot },
+  });
+  assert.ok(claudeRes.result?.isError || claudeRes.error, 'claude-code should be rejected');
+  console.log('[PASS] Claude Code explicitly blocked');
+
+  // 3-agent parallel target must be rejected (max 2 parallel agents)
+  const triRes = await rpc('tools/call', {
+    name: 'syzygy_dispatch',
+    arguments: { prompt: 'hello', agent: 'antigravity+codex+dsh', cwd: repoRoot },
+  });
+  assert.ok(triRes.result?.isError || triRes.error, '3-agent parallel route should be rejected');
+  console.log('[PASS] 3-agent parallel target blocked (dual-agent max enforced)');
+
+  // Manually register dsh + opencode + cursor + kimi-work + minimax-code, configure H/M/L + dual-slot + multi-agent limits
   const updRes = await rpc('tools/call', {
     name: 'ui_update_settings',
     arguments: {
       settings: {
         language: 'en',
+        registeredAgents: ['codex', 'dsh', 'opencode', 'grok-build', 'muse-code', 'zocode', 'kimi-work', 'qoder', 'hermes', 'cursor', 'minimax-code'],
         complexityRoutes: {
           high: {
-            target: 'codex',
+            target: 'antigravity+codex',
             permissionMode: 'read-only',
-            antigravityModel: '',
-            antigravityReasoningEffort: '',
-            codexModel: '',
-            codexReasoningEffort: 'high',
-            dshProvider: '',
-            dshModel: '',
-            dshReasoningEffort: '',
+            agentModels: {
+              codex: { model: 'gpt-5.4', reasoningEffort: 'high' },
+            },
+          },
+          medium: {
+            target: 'opencode+cursor',
+            permissionMode: 'workspace-write',
+            agentModels: {
+              opencode: { model: 'openai/gpt-5.4', reasoningEffort: 'medium' },
+              cursor: { model: 'composer-1', reasoningEffort: 'medium' },
+            },
           },
           low: {
             target: 'dsh',
             permissionMode: 'workspace-write',
-            antigravityModel: '',
-            antigravityReasoningEffort: '',
-            codexModel: '',
-            codexReasoningEffort: '',
-            dshProvider: '',
-            dshModel: '',
-            dshReasoningEffort: '',
           },
         },
         usageGuard: {
@@ -163,33 +194,64 @@ try {
           onLimitExceeded: 'block',
           codex: { enabled: true, maxPrimaryPercent: 1, maxSecondaryPercent: 1 },
           dsh: { enabled: true, maxDailyCost: 0, maxMonthlyCost: null, minBalance: null },
+          cliAgents: {
+            opencode: { enabled: true, maxDailyJobs: 0, maxDailyTokens: null, maxDailyCostUsd: null },
+          },
         },
       },
     },
   });
   assert.ok(!updRes.result?.isError, 'ui_update_settings should succeed');
-  const saved = JSON.parse(fs.readFileSync(path.join(testDataDir, 'settings.json'), 'utf8'));
-  assert.equal(saved.language, 'en');
-  assert.equal(saved.complexityRoutes.high.target, 'codex');
-  assert.equal(saved.complexityRoutes.high.codexReasoningEffort, 'high');
-  assert.equal(saved.usageGuard.enabled, true);
-  console.log('[PASS] Settings persistence verified');
+  const snapSc = updRes.result?.structuredContent;
+  assert.equal(snapSc?.registeredAgentIds?.length, 12, 'all 12 built-in agents should be registered now');
 
-  const blockRes = await rpc('tools/call', {
+  const saved = JSON.parse(fs.readFileSync(path.join(testDataDir, 'settings.json'), 'utf8'));
+  assert.equal(saved.version, 2);
+  assert.equal(saved.language, 'en');
+  assert.equal(saved.complexityRoutes.high.target, 'antigravity+codex');
+  assert.equal(saved.complexityRoutes.medium.target, 'opencode+cursor');
+  assert.equal(saved.complexityRoutes.low.target, 'dsh');
+  assert.equal(saved.usageGuard.enabled, true);
+  assert.equal(saved.usageGuard.cliAgents.opencode.enabled, true);
+  console.log('[PASS] Manual registration (12 agents), H/M/L dual-slot routing, and settings persistence');
+
+  // Verify usage limit hard-block on DSH
+  const blockDshRes = await rpc('tools/call', {
     name: 'syzygy_dispatch',
     arguments: { prompt: 'test budget block', agent: 'dsh', cwd: repoRoot },
   });
-  const blockText = blockRes.result?.content?.[0]?.text ?? blockRes.error?.message ?? '';
-  assert.ok(blockRes.result?.isError || blockRes.error || blockText.includes('用量限制'));
-  console.log('[PASS] Usage limit hard-block verified');
+  assert.ok(blockDshRes.result?.isError || blockDshRes.error, 'DSH usage limit should hard-block');
 
+  // Verify usage limit hard-block on Generic CLI agent (OpenCode daily job cap = 1, simulate or cap = 0 -> min 1, so check maxDailyCostUsd: 0)
+  await rpc('tools/call', {
+    name: 'ui_update_settings',
+    arguments: {
+      settings: {
+        usageGuard: {
+          enabled: true,
+          onLimitExceeded: 'block',
+          cliAgents: {
+            opencode: { enabled: true, maxDailyJobs: null, maxDailyTokens: null, maxDailyCostUsd: 0 },
+          },
+        },
+      },
+    },
+  });
+  const blockOcRes = await rpc('tools/call', {
+    name: 'syzygy_dispatch',
+    arguments: { prompt: 'test opencode cost block', agent: 'opencode', cwd: repoRoot },
+  });
+  assert.ok(blockOcRes.result?.isError || blockOcRes.error, 'OpenCode usage limit should hard-block');
+  console.log('[PASS] Multi-agent usage limit hard-block verified (DSH + OpenCode)');
+
+  // Verify Antigravity host task lifecycle with MEDIUM complexity
   const agyDisp = await rpc('tools/call', {
     name: 'syzygy_dispatch',
     arguments: {
-      prompt: 'Design module architecture',
-      title: 'Architecture Design',
+      prompt: 'Refactor module structure',
+      title: 'Medium Refactor',
       agent: 'antigravity',
-      complexity: 'high',
+      complexity: 'medium',
       cwd: repoRoot,
     },
   });
@@ -197,10 +259,10 @@ try {
   assert.ok(agyJobId && agyJobId.startsWith('agy_'));
   const agyDone = await rpc('tools/call', {
     name: 'syzygy_host_task',
-    arguments: { action: 'complete', job_id: agyJobId, summary: 'Done.' },
+    arguments: { action: 'complete', job_id: agyJobId, summary: 'Refactored cleanly.' },
   });
   assert.ok(!agyDone.result?.isError);
-  console.log(`[PASS] Antigravity host task lifecycle (${agyJobId})`);
+  console.log(`[PASS] Antigravity host task lifecycle with MEDIUM complexity (${agyJobId})`);
 } finally {
   child.kill();
   fs.rmSync(tmpDir, { recursive: true, force: true });

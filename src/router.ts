@@ -2,11 +2,14 @@ import crypto from 'node:crypto';
 import type { AdapterRegistry } from './adapters/registry.js';
 import type { SettingsStore } from './settings.js';
 import type { JobStore } from './store.js';
-import type {
+import {
   AgentId,
   ApprovalPolicy,
   BuiltInAgentId,
   ComplexityLevel,
+  EXTERNAL_AGENT_IDS,
+  isBuiltInAgentId,
+  isUnsupportedBlockedAgent,
   PermissionMode,
   RouteTarget,
   SyzygyJob,
@@ -54,22 +57,34 @@ export interface HandoffRequest {
 }
 
 export function expandRouteTarget(target: RouteTarget): BuiltInAgentId[] {
-  switch (target) {
-    case 'antigravity':
-      return ['antigravity'];
-    case 'codex':
-      return ['codex'];
-    case 'dsh':
-      return ['dsh'];
-    case 'codex+dsh':
-      return ['codex', 'dsh'];
-    case 'antigravity+codex':
-      return ['antigravity', 'codex'];
-    case 'antigravity+dsh':
-      return ['antigravity', 'dsh'];
-    default:
-      return ['antigravity'];
+  const rawParts = String(target ?? '')
+    .split('+')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (rawParts.length === 0) return ['antigravity'];
+
+  for (const part of rawParts) {
+    if (isUnsupportedBlockedAgent(part)) {
+      throw new Error('Claude Code is not supported by Syzygy.');
+    }
+    if (!isBuiltInAgentId(part)) {
+      throw new Error(`Unknown Syzygy target agent: "${part}".`);
+    }
   }
+
+  const unique: BuiltInAgentId[] = [];
+  for (const part of rawParts as BuiltInAgentId[]) {
+    if (!unique.includes(part)) unique.push(part);
+  }
+
+  if (unique.length > 2) {
+    throw new Error(
+      `Syzygy supports at most 2 parallel agents per route (received ${unique.length}: ${unique.join('+')}).`,
+    );
+  }
+
+  return unique;
 }
 
 export function createBatchId(): string {
@@ -96,15 +111,22 @@ export class SyzygyRouter {
         ? settings.complexityRoutes[complexity]
         : null;
 
+    const slotPref = slot?.agentModels?.[agentId];
+    const defPref = settings.defaultAgentModels?.[agentId];
+
     if (agentId === 'antigravity') {
       const model =
         explicitModel?.trim() ||
+        slotPref?.model?.trim() ||
         slot?.antigravityModel?.trim() ||
+        defPref?.model?.trim() ||
         settings.defaultAntigravityModel?.trim() ||
         undefined;
       const reasoningEffort =
         explicitReasoningEffort?.trim() ||
+        slotPref?.reasoningEffort?.trim() ||
         slot?.antigravityReasoningEffort?.trim() ||
+        defPref?.reasoningEffort?.trim() ||
         settings.defaultAntigravityReasoningEffort?.trim() ||
         undefined;
       return { model, reasoningEffort };
@@ -113,12 +135,16 @@ export class SyzygyRouter {
     if (agentId === 'codex') {
       const model =
         explicitModel?.trim() ||
+        slotPref?.model?.trim() ||
         slot?.codexModel?.trim() ||
+        defPref?.model?.trim() ||
         settings.defaultCodexModel?.trim() ||
         undefined;
       const reasoningEffort =
         explicitReasoningEffort?.trim() ||
+        slotPref?.reasoningEffort?.trim() ||
         slot?.codexReasoningEffort?.trim() ||
+        defPref?.reasoningEffort?.trim() ||
         settings.defaultCodexReasoningEffort?.trim() ||
         undefined;
       return { model, reasoningEffort };
@@ -127,23 +153,38 @@ export class SyzygyRouter {
     if (agentId === 'dsh') {
       const provider =
         explicitProvider?.trim() ||
+        slotPref?.provider?.trim() ||
         slot?.dshProvider?.trim() ||
+        defPref?.provider?.trim() ||
         settings.defaultDshProvider?.trim() ||
         undefined;
       const model =
         explicitModel?.trim() ||
+        slotPref?.model?.trim() ||
         slot?.dshModel?.trim() ||
+        defPref?.model?.trim() ||
         settings.defaultDshModel?.trim() ||
         undefined;
       const reasoningEffort =
         explicitReasoningEffort?.trim() ||
+        slotPref?.reasoningEffort?.trim() ||
         slot?.dshReasoningEffort?.trim() ||
+        defPref?.reasoningEffort?.trim() ||
         settings.defaultDshReasoningEffort?.trim() ||
         undefined;
       return { provider, model, reasoningEffort };
     }
 
-    return {};
+    const provider =
+      explicitProvider?.trim() || slotPref?.provider?.trim() || defPref?.provider?.trim() || undefined;
+    const model =
+      explicitModel?.trim() || slotPref?.model?.trim() || defPref?.model?.trim() || undefined;
+    const reasoningEffort =
+      explicitReasoningEffort?.trim() ||
+      slotPref?.reasoningEffort?.trim() ||
+      defPref?.reasoningEffort?.trim() ||
+      undefined;
+    return { provider, model, reasoningEffort };
   }
 
   private resolvePermissionDefault(
@@ -163,11 +204,13 @@ export class SyzygyRouter {
     settings: SyzygySettings,
     bypassLimit: boolean,
   ): { effectiveAgent: BuiltInAgentId; warning: string | null; fallbackNote: string | null } {
+    // Ensure the requested agent is registered first (throws clear error if not enabled)
+    const adapter = this.registry.get(requestedAgent);
+
     if (bypassLimit || requestedAgent === 'antigravity') {
       return { effectiveAgent: requestedAgent, warning: null, fallbackNote: null };
     }
 
-    const adapter = this.registry.get(requestedAgent);
     const check = adapter.checkUsageLimit(settings.usageGuard, true);
     if (check.allowed) {
       const warn =
@@ -180,6 +223,7 @@ export class SyzygyRouter {
     if (check.action === 'fallback') {
       for (const candidate of settings.usageGuard.fallbackOrder) {
         if (candidate === requestedAgent) continue;
+        if (!this.registry.isRegistered(candidate)) continue;
         const candCheck = this.registry.get(candidate).checkUsageLimit(settings.usageGuard, true);
         if (candCheck.allowed) {
           return {
@@ -192,7 +236,7 @@ export class SyzygyRouter {
     }
 
     throw new Error(
-      `Syzygy 用量限制已拦截调用 ${requestedAgent}：${check.summary}。可在 Syzygy「路由与限额」面板关闭限额开关、调整阈值，或在本次调用传入 bypass_limit=true 临时放行。`,
+      `Syzygy 用量限制已拦截调用 ${requestedAgent}：${check.summary}。可在 Syzygy「设置 → 用量限制」关闭限额开关、调整阈值，或在本次调用传入 bypass_limit=true 临时放行。`,
     );
   }
 
@@ -206,15 +250,15 @@ export class SyzygyRouter {
 
     if (req.agent && req.agent !== 'auto') {
       targets = expandRouteTarget(req.agent);
-      autoReason = `显式指定 ${req.agent}`;
+      autoReason = `显式指定 ${targets.join('+')}`;
     } else if (settings.routingMode === 'fixed') {
-      targets = [settings.defaultAgent];
-      autoReason = `固定默认路由 → ${settings.defaultAgent}`;
+      targets = expandRouteTarget(settings.defaultAgent);
+      autoReason = `固定默认路由 → ${targets.join('+')}`;
     } else {
       const effectiveComplexity: ComplexityLevel = complexity ?? 'low';
       const slot = settings.complexityRoutes[effectiveComplexity];
       targets = expandRouteTarget(slot.target);
-      autoReason = `复杂度 ${effectiveComplexity.toUpperCase()} 路由 → ${slot.target}`;
+      autoReason = `复杂度 ${effectiveComplexity.toUpperCase()} 路由 → ${targets.join('+')}`;
     }
 
     const needBatch = targets.length > 1 || Boolean(req.batchId);
@@ -334,7 +378,7 @@ export class SyzygyRouter {
     }
 
     if (!targetAgent && opts.sessionId) {
-      for (const cand of ['codex', 'dsh'] as const) {
+      for (const cand of EXTERNAL_AGENT_IDS) {
         if (this.store.findJobBySessionId(cand, opts.sessionId)) {
           targetAgent = cand;
           break;
@@ -346,12 +390,13 @@ export class SyzygyRouter {
       throw new Error('Could not determine target agent to resume. Provide job_id or agent.');
     }
 
+    const adapter = this.registry.get(targetAgent);
     const warnings: string[] = [];
     if (!opts.bypassLimit && targetAgent !== 'antigravity') {
-      const check = this.registry.get(targetAgent).checkUsageLimit(settings.usageGuard, true);
+      const check = adapter.checkUsageLimit(settings.usageGuard, true);
       if (!check.allowed) {
         throw new Error(
-          `Syzygy 用量限制已拦截续聊 ${targetAgent}：${check.summary}。可在「路由与限额」关闭开关或传入 bypass_limit=true。`,
+          `Syzygy 用量限制已拦截续聊 ${targetAgent}：${check.summary}。可在「设置 → 用量限制」关闭开关或传入 bypass_limit=true。`,
         );
       }
       if (check.action === 'warn' && check.violations.length > 0) {
@@ -359,7 +404,7 @@ export class SyzygyRouter {
       }
     }
 
-    const job = this.registry.get(targetAgent).resume({
+    const job = adapter.resume({
       jobId: opts.jobId,
       sessionId: opts.sessionId,
       prompt: opts.prompt,
@@ -410,7 +455,7 @@ export class SyzygyRouter {
       title: `接力 · ${source.title}`,
       cwd: source.cwd,
       agent: req.targetAgent,
-      complexity: source.complexity === 'high' ? 'low' : source.complexity ?? undefined,
+      complexity: source.complexity === 'high' ? 'medium' : source.complexity ?? undefined,
       routingReason: `跨 Agent 接力 (${source.agentId} → ${req.targetAgent})`,
       permissionMode: req.permissionMode ?? 'workspace-write',
       provider: req.provider,
@@ -425,6 +470,12 @@ export class SyzygyRouter {
   cancel(jobId: string): { cancelled: boolean; reason?: string } {
     const job = this.store.getJob(jobId);
     if (!job) return { cancelled: false, reason: 'Job not found.' };
+    if (!this.registry.isRegistered(job.agentId)) {
+      const cat = isBuiltInAgentId(job.agentId)
+        ? this.registry.getFromCatalog(job.agentId)
+        : undefined;
+      return cat ? cat.cancel(jobId) : { cancelled: false, reason: 'Agent is not registered.' };
+    }
     return this.registry.get(job.agentId as AgentId).cancel(jobId);
   }
 

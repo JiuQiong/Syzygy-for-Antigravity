@@ -77,13 +77,23 @@ export class AntigravityAdapter implements AgentAdapter {
     };
   }
 
-  getHealthSnapshot(guard: UsageGuardSettings, _forceRefresh = false): AgentHealthSnapshot {
+  getHealthSnapshot(
+    guard: UsageGuardSettings,
+    _forceRefresh = false,
+    _registered = true,
+  ): AgentHealthSnapshot {
     return {
       id: this.id,
       displayName: this.displayName,
+      shortName: 'AGY',
+      vendor: 'Google',
       kind: 'host',
+      registered: true,
+      installed: true,
       available: true,
       binaryPath: 'host://antigravity',
+      binaryOverride: null,
+      cliCommandHint: 'Host Built-in',
       version: 'built-in',
       modelCount: ANTIGRAVITY_MODELS.models.length,
       defaultModelLabel: 'Host Default',
@@ -91,6 +101,7 @@ export class AntigravityAdapter implements AgentAdapter {
       runningJobs: 0,
       completedJobs: 0,
       activeInRouting: false,
+      limitMode: 'host',
       limitStatus: this.checkUsageLimit(guard),
       antigravityModels: ANTIGRAVITY_MODELS,
     };

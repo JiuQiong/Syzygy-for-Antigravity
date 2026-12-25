@@ -22,6 +22,7 @@ import {
   UsageLimitCheckResult,
 } from '../../types.js';
 import type { AgentAdapter } from '../base.js';
+import { detectBinaryOnDisk } from '../cli-detect.js';
 import { DshConfigReader } from './dsh-config.js';
 import { LocalDshSessionsManager } from './dsh-sessions.js';
 import { DshUsageReader } from './dsh-usage.js';
@@ -151,9 +152,17 @@ export class DshAdapter implements AgentAdapter {
   private readonly configReader = new DshConfigReader();
   private readonly usageReader = new DshUsageReader();
   private readonly localSessions = new LocalDshSessionsManager();
+  private binaryOverride: string | null = null;
   private eventSeq = 0;
 
   constructor(private readonly store: JobStore) {}
+
+  setBinaryOverride(binaryPath: string | null): void {
+    const next = binaryPath?.trim() || null;
+    if (next !== this.binaryOverride) {
+      this.binaryOverride = next;
+    }
+  }
 
   private nextEventId(): string {
     this.eventSeq += 1;
@@ -264,16 +273,31 @@ export class DshAdapter implements AgentAdapter {
     };
   }
 
-  getHealthSnapshot(guard: UsageGuardSettings, forceRefresh = false): AgentHealthSnapshot {
+  getHealthSnapshot(
+    guard: UsageGuardSettings,
+    forceRefresh = false,
+    registered = true,
+  ): AgentHealthSnapshot {
     const bin = this.configReader.getCachedBinaryInfo();
+    const overrideDet = this.binaryOverride
+      ? detectBinaryOnDisk({ candidates: ['dsh'], envVar: 'DSH_BIN', customOverride: this.binaryOverride })
+      : null;
+    const binaryPath = overrideDet?.installed ? overrideDet.displayPath : bin.binary;
+    const installed = Boolean(binaryPath);
     const models = this.configReader.readModelsState();
     const usage = this.usageReader.readUsageState(forceRefresh);
     return {
       id: this.id,
       displayName: this.displayName,
+      shortName: 'DSH',
+      vendor: 'DeepSeek',
       kind: 'cli',
-      available: Boolean(bin.binary),
-      binaryPath: bin.binary,
+      registered,
+      installed,
+      available: registered && installed,
+      binaryPath,
+      binaryOverride: this.binaryOverride,
+      cliCommandHint: 'dsh --profile headless --json',
       version: bin.version,
       modelCount: models.models.length,
       defaultModelLabel: `${models.defaultProvider}/${models.defaultModel}`,
@@ -281,6 +305,7 @@ export class DshAdapter implements AgentAdapter {
       runningJobs: 0,
       completedJobs: 0,
       activeInRouting: false,
+      limitMode: 'dsh-budget',
       limitStatus: this.checkUsageLimit(guard, forceRefresh),
       dshModels: models,
       dshUsage: usage,

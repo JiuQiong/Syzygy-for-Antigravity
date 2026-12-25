@@ -3,12 +3,14 @@ import path from 'node:path';
 import {
   AgentHealthSnapshot,
   AgentId,
+  ALL_AGENT_IDS,
   BatchSummary,
   BuiltInAgentId,
   createEmptyUsage,
   DashboardSnapshot,
   GlobalMetrics,
   JobSummary,
+  parseRouteTarget,
   sumUsageTotals,
   SyzygyJob,
   SyzygySettings,
@@ -104,6 +106,7 @@ export class JobStore {
         if (job.batchTitle === undefined) job.batchTitle = null;
         if (job.handoffFromJobId === undefined) job.handoffFromJobId = null;
         if (job.hostManaged === undefined) job.hostManaged = job.agentId === 'antigravity';
+        if (job.costUsd === undefined) job.costUsd = null;
         if (job.contextPressure === undefined) job.contextPressure = null;
         if (job.perfStats === undefined) job.perfStats = null;
 
@@ -144,7 +147,7 @@ export class JobStore {
     try {
       const all = this.listRawJobs().slice(0, MAX_STORED_JOBS);
       const tmpPath = `${this.filePath}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify({ version: 1, jobs: all }, null, 2), 'utf8');
+      fs.writeFileSync(tmpPath, JSON.stringify({ version: 2, jobs: all }, null, 2), 'utf8');
       fs.renameSync(tmpPath, this.filePath);
     } catch {
       // Ignore transient disk write error
@@ -283,6 +286,7 @@ export class JobStore {
       batchTitle: job.batchTitle,
       handoffFromJobId: job.handoffFromJobId,
       hostManaged: job.hostManaged,
+      costUsd: job.costUsd ?? null,
       createdAt: job.createdAt,
       startedAt: job.startedAt,
       completedAt: job.completedAt,
@@ -364,39 +368,42 @@ export class JobStore {
     selectedJobId: string | null | undefined,
     selectedBatchId: string | null | undefined,
     settings: SyzygySettings,
-    agents: {
-      antigravity: AgentHealthSnapshot;
-      codex: AgentHealthSnapshot;
-      dsh: AgentHealthSnapshot;
-    },
+    agents: Record<BuiltInAgentId, AgentHealthSnapshot>,
+    registeredAgentIds: BuiltInAgentId[],
     limit = 40,
   ): DashboardSnapshot {
     const now = Date.now();
     const allJobs = this.listRawJobs();
     const global = buildMetricsForJobs(allJobs);
-    const byAgent: Record<BuiltInAgentId, GlobalMetrics> = {
-      antigravity: buildMetricsForJobs(allJobs.filter((j) => j.agentId === 'antigravity')),
-      codex: buildMetricsForJobs(allJobs.filter((j) => j.agentId === 'codex')),
-      dsh: buildMetricsForJobs(allJobs.filter((j) => j.agentId === 'dsh')),
-    };
+
+    const byAgent = {} as Record<BuiltInAgentId, GlobalMetrics>;
+    for (const id of ALL_AGENT_IDS) {
+      byAgent[id] = buildMetricsForJobs(allJobs.filter((j) => j.agentId === id));
+    }
 
     const activeAgents = new Set<BuiltInAgentId>();
     if (settings.routingMode === 'fixed') {
-      activeAgents.add(settings.defaultAgent);
+      for (const id of parseRouteTarget(settings.defaultAgent)) {
+        activeAgents.add(id);
+      }
     } else {
-      for (const slot of [settings.complexityRoutes.high, settings.complexityRoutes.low]) {
-        for (const part of slot.target.split('+')) {
-          if (part === 'antigravity' || part === 'codex' || part === 'dsh') {
-            activeAgents.add(part);
-          }
+      for (const slot of [
+        settings.complexityRoutes.high,
+        settings.complexityRoutes.medium,
+        settings.complexityRoutes.low,
+      ]) {
+        for (const id of parseRouteTarget(slot.target)) {
+          activeAgents.add(id);
         }
       }
     }
 
-    for (const id of ['antigravity', 'codex', 'dsh'] as const) {
-      agents[id].runningJobs = byAgent[id].runningJobs;
-      agents[id].completedJobs = byAgent[id].completedJobs;
-      agents[id].activeInRouting = activeAgents.has(id);
+    for (const id of ALL_AGENT_IDS) {
+      if (agents[id]) {
+        agents[id].runningJobs = byAgent[id].runningJobs;
+        agents[id].completedJobs = byAgent[id].completedJobs;
+        agents[id].activeInRouting = activeAgents.has(id);
+      }
     }
 
     const limitedJobs = allJobs.slice(0, Math.max(1, limit));
@@ -412,12 +419,14 @@ export class JobStore {
     const selectedBatchJobs = effectiveBatchId ? this.getJobsByBatchId(effectiveBatchId) : [];
 
     const hiddenSessionTotal =
-      agents.codex.hiddenSessionCount + agents.dsh.hiddenSessionCount;
+      (agents.codex?.registered ? agents.codex.hiddenSessionCount : 0) +
+      (agents.dsh?.registered ? agents.dsh.hiddenSessionCount : 0);
 
     return {
       serverTime: now,
       defaultWorkspace: this.defaultWorkspace,
       settings,
+      registeredAgentIds,
       agents,
       hiddenSessionTotal,
       global,

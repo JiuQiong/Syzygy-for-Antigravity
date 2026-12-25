@@ -1,6 +1,6 @@
 {
   "name": "syzygy",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "license": "MIT",
   "author": "JiuQiong",
   "homepage": "https://github.com/JiuQiong/syzygy#readme",
@@ -9,7 +9,7 @@
     "url": "https://github.com/JiuQiong/syzygy.git"
   },
   "type": "module",
-  "description": "Syzygy — Unified multi-agent orchestration, complexity routing (High/Low), usage guardrails, and Argus telemetry MCP App plugin for Antigravity, Codex CLI, and DeepSeek Harness.",
+  "description": "Syzygy — Unified multi-agent orchestration, High/Medium/Low complexity routing, manual agent registration, multi-agent usage limits, and Argus telemetry MCP App plugin for Google Antigravity.",
   "keywords": [
     "antigravity",
     "mcp",
