@@ -55,6 +55,7 @@ export function createDefaultCliLimitConfig(): GenericCliLimitConfig {
     maxDailyJobs: null,
     maxDailyTokens: null,
     maxDailyCostUsd: null,
+    minBalance: null,
   };
 }
 
@@ -308,6 +309,7 @@ function sanitizeCliAgentLimits(
         maxDailyJobs: prev.maxDailyJobs ?? null,
         maxDailyTokens: prev.maxDailyTokens ?? null,
         maxDailyCostUsd: prev.maxDailyCostUsd ?? null,
+        minBalance: prev.minBalance ?? null,
       };
     }
   }
@@ -323,6 +325,7 @@ function sanitizeCliAgentLimits(
       maxDailyTokens: 'maxDailyTokens' in obj ? sanitizeNullableInt(obj.maxDailyTokens, 100) : prev.maxDailyTokens,
       maxDailyCostUsd:
         'maxDailyCostUsd' in obj ? sanitizeNullableNumber(obj.maxDailyCostUsd, 0) : prev.maxDailyCostUsd,
+      minBalance: 'minBalance' in obj ? sanitizeNullableNumber(obj.minBalance, 0) : prev.minBalance ?? null,
     };
   }
   return out;

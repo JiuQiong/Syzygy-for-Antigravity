@@ -5,6 +5,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import type { JobStore } from '../../store.js';
 import {
+  AgentBalanceSnapshot,
   AgentHealthSnapshot,
   CommandRecord,
   computeCodexUsageTotals,
@@ -23,6 +24,7 @@ import {
 } from '../../types.js';
 import type { AgentAdapter } from '../base.js';
 import { detectBinaryOnDisk, type DetectedBinary } from '../cli-detect.js';
+import { probeGenericAgentBalance } from './balance-probe.js';
 import type { CliAgentProfile } from './profiles.js';
 
 interface ActiveRun {
@@ -72,6 +74,9 @@ export class GenericCliAdapter implements AgentAdapter {
   private readonly active = new Map<string, ActiveRun>();
   private binaryOverride: string | null = null;
   private cachedDetect: { ts: number; info: DetectedBinary } | null = null;
+  private cachedBalance: AgentBalanceSnapshot | null = null;
+  private balanceFetchedAt = 0;
+  private balanceInFlight: Promise<void> | null = null;
   private eventSeq = 0;
 
   constructor(
@@ -113,6 +118,33 @@ export class GenericCliAdapter implements AgentAdapter {
     // Generic CLI jobs stream telemetry directly over stdout.
   }
 
+  async refreshUsageAsync(forceRefresh = false): Promise<void> {
+    const now = Date.now();
+    const minInterval = forceRefresh ? 10_000 : 60_000;
+    if (now - this.balanceFetchedAt < minInterval) return;
+
+    if (this.balanceInFlight) {
+      await this.balanceInFlight;
+      return;
+    }
+
+    this.balanceInFlight = (async () => {
+      try {
+        const res = await probeGenericAgentBalance(this.id);
+        this.balanceFetchedAt = Date.now();
+        if (res) {
+          this.cachedBalance = res;
+        }
+      } catch {
+        this.balanceFetchedAt = Date.now();
+      } finally {
+        this.balanceInFlight = null;
+      }
+    })();
+
+    await this.balanceInFlight;
+  }
+
   computeUsageState(): GenericAgentUsageState {
     const now = Date.now();
     const { day: todayDate, month: monthPrefix } = getLocalDateKey(now);
@@ -147,6 +179,7 @@ export class GenericCliAdapter implements AgentAdapter {
       monthJobs,
       monthTokens,
       monthCostUsd: Number(monthCostUsd.toFixed(4)),
+      balance: this.cachedBalance,
       updatedAt: now,
     };
   }
@@ -154,6 +187,7 @@ export class GenericCliAdapter implements AgentAdapter {
   checkUsageLimit(guard: UsageGuardSettings, _forceRefresh = false): UsageLimitCheckResult {
     const usage = this.computeUsageState();
     const cfg = guard.cliAgents?.[this.id];
+    const bal = usage.balance;
 
     const parts = [
       `今日 ${usage.todayJobs} 次`,
@@ -161,6 +195,12 @@ export class GenericCliAdapter implements AgentAdapter {
     ];
     if (usage.todayCostUsd > 0) {
       parts.push(`$${usage.todayCostUsd.toFixed(2)}`);
+    }
+    if (bal?.totalBalance) {
+      parts.push(`余额 ${bal.currency ? `${bal.currency} ` : ''}${bal.totalBalance}`);
+    } else if (bal?.quotaWindows?.length) {
+      const w = bal.quotaWindows[0];
+      parts.push(`${w.label} ${w.usedPercent}%`);
     }
     const metricsSummary = parts.join(' · ');
 
@@ -187,6 +227,17 @@ export class GenericCliAdapter implements AgentAdapter {
     if (cfg.maxDailyCostUsd !== null && usage.todayCostUsd >= cfg.maxDailyCostUsd) {
       violations.push(
         `${this.displayName} 今日费用 $${usage.todayCostUsd.toFixed(2)} 已达上限 $${cfg.maxDailyCostUsd}`,
+      );
+    }
+    if (
+      cfg.minBalance !== null &&
+      cfg.minBalance !== undefined &&
+      bal?.numericBalance !== null &&
+      bal?.numericBalance !== undefined &&
+      bal.numericBalance <= cfg.minBalance
+    ) {
+      violations.push(
+        `${this.displayName} 账户余额 ${bal.currency ? `${bal.currency} ` : ''}${bal.numericBalance.toFixed(2)} 已低于保护线 ${cfg.minBalance}`,
       );
     }
 

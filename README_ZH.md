@@ -13,7 +13,7 @@
   </p>
   <p>
     <a href="https://github.com/JiuQiong/syzygy/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/JiuQiong/syzygy/actions/workflows/ci.yml/badge.svg" /></a>
-    <img alt="Version: 2.0.0" src="https://img.shields.io/badge/Version-2.0.0-22d3ee.svg" />
+    <img alt="Version: 2.1.0" src="https://img.shields.io/badge/Version-2.1.0-22d3ee.svg" />
     <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-34d399.svg" />
     <img alt="Node >= 22.5" src="https://img.shields.io/badge/Node-%E2%89%A522.5-34d399.svg" />
     <img alt="MCP App SEP-1865" src="https://img.shields.io/badge/MCP%20App-SEP--1865-a78bfa.svg" />
@@ -37,16 +37,16 @@ Syzygy v2.0 内置 **12 款 Agent 适配器**。**默认不自动注册任何外
 | :--- | :--- | :--- | :--- |
 | **Antigravity** | `antigravity` | 宿主内置（常驻启用） | 宿主任务时间线追踪（`syzygy_host_task`） |
 | **Codex** | `codex` | `codex`（`CODEX_BIN`） | 原生 5h/7d 配额百分比、隐藏线程清理、Git Worktree |
-| **DeepSeek Harness** | `dsh` | `dsh`（`DSH_BIN`） | 原生账户余额、当日/本月费用账本、Headless 会话清理 |
-| **OpenCode** | `opencode` | `opencode`（`OPENCODE_BIN`） | 流式 JSON 遥测、当日任务数 / Token / 费用上限 |
-| **Grok Build** | `grok-build` | `grok-build` / `grok`（`GROK_BUILD_BIN`） | 流式 JSON 遥测、当日任务数 / Token / 费用上限 |
-| **Muse Code** | `muse-code` | `muse-code` / `muse`（`MUSE_CODE_BIN`） | JSONL 事件流、当日任务数 / Token / 费用上限 |
-| **ZCode** | `zocode` | `zcode` / `zocode`（`ZOCODE_BIN`） | JSON 输出解析、当日任务数 / Token / 费用上限 |
-| **Kimi Work** | `kimi-work` | `kimi-work` / `kimi` / `kimi-cli`（`KIMI_WORK_BIN`） | 流式 JSON + 续聊、当日任务数 / Token / 费用上限 |
-| **Qoder** | `qoder` | `qoder` / `qodercli`（`QODER_BIN`） | 流式 JSON 遥测、当日任务数 / Token / 费用上限 |
-| **Hermes** | `hermes` | `hermes`（`HERMES_BIN`） | Headless 单次执行 + Worktree、当日任务数 / Token / 费用上限 |
-| **Cursor** | `cursor` | `cursor-agent` / `agent`（`CURSOR_AGENT_BIN`） | 流式 JSON + 续聊、当日任务数 / Token / 费用上限 |
-| **MiniMax Code** | `minimax-code` | `mcode` / `minimax-code`（`MINIMAX_CODE_BIN`） | 流式 JSON + 续聊、当日任务数 / Token / 费用上限 |
+| **DeepSeek Harness** | `dsh` | `dsh`（`DSH_BIN`） | 桌面端账本 / 直连 DeepSeek `/user/balance` 余额接口 + 纯 CLI 会话费用估算 |
+| **OpenCode** | `opencode` | `opencode`（`OPENCODE_BIN`） | 自动读取 `auth.json` 查询 OpenRouter / DeepSeek / Moonshot 余额 + 日限额与余额底线 |
+| **Grok Build** | `grok-build` | `grok-build` / `grok`（`GROK_BUILD_BIN`） | xAI Management 预付余额接口 + 日限额与余额底线 |
+| **Muse Code** | `muse-code` | `muse-code` / `muse`（`MUSE_CODE_BIN`） | JSONL 事件流 + 本地配额缓存 + 日限额 |
+| **ZCode** | `zocode` | `zcode` / `zocode`（`ZOCODE_BIN`） | 智谱 BigModel / Z.ai Coding Plan 5h/7d 配额接口 + 日限额 |
+| **Kimi Work** | `kimi-work` | `kimi-work` / `kimi` / `kimi-cli`（`KIMI_WORK_BIN`） | Moonshot `/v1/users/me/balance` 余额接口（读取 `config.toml`）+ 日限额与余额底线 |
+| **Qoder** | `qoder` | `qoder` / `qodercli`（`QODER_BIN`） | 流式 JSON 遥测 + 本地配额缓存 + 日限额 |
+| **Hermes** | `hermes` | `hermes`（`HERMES_BIN`） | 读取 `~/.hermes/.env` 查询 OpenRouter / DeepSeek / Moonshot / xAI 余额 + Worktree |
+| **Cursor** | `cursor` | `cursor-agent` / `agent`（`CURSOR_AGENT_BIN`） | Cursor Team `/teams/spend` 账单接口（`CURSOR_ADMIN_API_KEY`）+ 日限额与余额底线 |
+| **MiniMax Code** | `minimax-code` | `mcode` / `minimax-code`（`MINIMAX_CODE_BIN`） | MiniMax `coding_plan/remains` 5h 套餐配额接口 + 日限额 |
 
 > **说明**：本插件不支持 Claude Code。
 

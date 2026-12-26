@@ -15,6 +15,7 @@ export interface AgentAdapter {
   readonly kind: 'host' | 'cli';
 
   syncActiveJobs(): void;
+  refreshUsageAsync?(forceRefresh?: boolean): Promise<void>;
   getHealthSnapshot(
     guard: UsageGuardSettings,
     forceRefresh?: boolean,

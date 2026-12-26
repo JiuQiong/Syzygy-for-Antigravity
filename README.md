@@ -13,7 +13,7 @@
   </p>
   <p>
     <a href="https://github.com/JiuQiong/syzygy/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/JiuQiong/syzygy/actions/workflows/ci.yml/badge.svg" /></a>
-    <img alt="Version: 2.0.0" src="https://img.shields.io/badge/Version-2.0.0-22d3ee.svg" />
+    <img alt="Version: 2.1.0" src="https://img.shields.io/badge/Version-2.1.0-22d3ee.svg" />
     <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-34d399.svg" />
     <img alt="Node >= 22.5" src="https://img.shields.io/badge/Node-%E2%89%A522.5-34d399.svg" />
     <img alt="MCP App SEP-1865" src="https://img.shields.io/badge/MCP%20App-SEP--1865-a78bfa.svg" />
@@ -37,16 +37,16 @@ Syzygy v2.0 ships with **12 built-in agent adapters**. External CLI agents are *
 | :--- | :--- | :--- | :--- |
 | **Antigravity** | `antigravity` | Host Built-in (always active) | Host task timeline (`syzygy_host_task`) |
 | **Codex** | `codex` | `codex` (`CODEX_BIN`) | Native 5h / 7d quota %, hidden thread cleanup, Git worktree |
-| **DeepSeek Harness** | `dsh` | `dsh` (`DSH_BIN`) | Native balance, daily/monthly ledger cost, headless session cleanup |
-| **OpenCode** | `opencode` | `opencode` (`OPENCODE_BIN`) | Stream JSON tokens/tools, daily jobs / tokens / USD caps |
-| **Grok Build** | `grok-build` | `grok-build` / `grok` (`GROK_BUILD_BIN`) | Stream JSON tokens/tools, daily jobs / tokens / USD caps |
-| **Muse Code** | `muse-code` | `muse-code` / `muse` (`MUSE_CODE_BIN`) | JSONL event stream, daily jobs / tokens / USD caps |
-| **ZCode** | `zocode` | `zcode` / `zocode` (`ZOCODE_BIN`) | JSON output, daily jobs / tokens / USD caps |
-| **Kimi Work** | `kimi-work` | `kimi-work` / `kimi` / `kimi-cli` (`KIMI_WORK_BIN`) | Stream JSON + resume, daily jobs / tokens / USD caps |
-| **Qoder** | `qoder` | `qoder` / `qodercli` (`QODER_BIN`) | Stream JSON, daily jobs / tokens / USD caps |
-| **Hermes** | `hermes` | `hermes` (`HERMES_BIN`) | Headless query + Git worktree, daily jobs / tokens / USD caps |
-| **Cursor** | `cursor` | `cursor-agent` / `agent` (`CURSOR_AGENT_BIN`) | Stream JSON + resume, daily jobs / tokens / USD caps |
-| **MiniMax Code** | `minimax-code` | `mcode` / `minimax-code` (`MINIMAX_CODE_BIN`) | Stream JSON + resume, daily jobs / tokens / USD caps |
+| **DeepSeek Harness** | `dsh` | `dsh` (`DSH_BIN`) | Desktop ledger OR live DeepSeek `/user/balance` API + CLI session cost estimation |
+| **OpenCode** | `opencode` | `opencode` (`OPENCODE_BIN`) | OpenRouter / DeepSeek / Moonshot balance API (`auth.json`), daily jobs / tokens / USD / balance floor |
+| **Grok Build** | `grok-build` | `grok-build` / `grok` (`GROK_BUILD_BIN`) | xAI Management prepaid balance API, daily jobs / tokens / USD / balance floor |
+| **Muse Code** | `muse-code` | `muse-code` / `muse` (`MUSE_CODE_BIN`) | JSONL event stream + local quota JSON, daily jobs / tokens / USD caps |
+| **ZCode** | `zocode` | `zcode` / `zocode` (`ZOCODE_BIN`) | BigModel / Z.ai Coding Plan 5h/7d quota API, daily jobs / tokens / USD caps |
+| **Kimi Work** | `kimi-work` | `kimi-work` / `kimi` / `kimi-cli` (`KIMI_WORK_BIN`) | Moonshot `/v1/users/me/balance` API (`config.toml`), daily jobs / tokens / USD / balance floor |
+| **Qoder** | `qoder` | `qoder` / `qodercli` (`QODER_BIN`) | Stream JSON + local quota JSON, daily jobs / tokens / USD caps |
+| **Hermes** | `hermes` | `hermes` (`HERMES_BIN`) | OpenRouter / DeepSeek / Moonshot / xAI balance API (`~/.hermes/.env`), Git worktree |
+| **Cursor** | `cursor` | `cursor-agent` / `agent` (`CURSOR_AGENT_BIN`) | Cursor Team `/teams/spend` API (`CURSOR_ADMIN_API_KEY`), daily jobs / tokens / USD / balance floor |
+| **MiniMax Code** | `minimax-code` | `mcode` / `minimax-code` (`MINIMAX_CODE_BIN`) | MiniMax `coding_plan/remains` 5h quota API, daily jobs / tokens / USD caps |
 
 > **Note:** Claude Code is not supported.
 

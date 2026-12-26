@@ -130,9 +130,7 @@ if (registry.isRegistered('codex')) {
 const router = new SyzygyRouter(registry, settingsStore, store);
 
 async function maybeRefreshExternalUsage(forceRefresh = false): Promise<void> {
-  if (registry.isRegistered('dsh')) {
-    await registry.dsh.refreshUsageAsync(forceRefresh);
-  }
+  await registry.refreshAllRegisteredUsage(forceRefresh);
 }
 
 function buildDashboardSnapshot(
@@ -157,7 +155,7 @@ function buildDashboardSnapshot(
 
 const server = new McpServer({
   name: 'syzygy',
-  version: '2.0.1',
+  version: '2.1.0',
 });
 
 // 1. UI HTML Resource (read fresh per request)
@@ -817,6 +815,7 @@ registerAppTool(
     if (registry.isRegistered('codex')) {
       registry.codex.backfillExistingJobs();
     }
+    await maybeRefreshExternalUsage(false);
     const snapshot = buildDashboardSnapshot(null, null, 40, true);
     return {
       content: [{ type: 'text', text: 'saved' }],

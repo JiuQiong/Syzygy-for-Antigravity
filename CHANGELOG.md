@@ -2,6 +2,19 @@
 
 All notable changes to **Syzygy for Antigravity** are documented in this file.
 
+## [2.1.0] - 2026-12-26
+
+### Added
+- **Multi-Agent Live Balance & Coding-Plan Quota Querying** (`src/adapters/generic-cli/balance-probe.ts`):
+  - **Kimi Work**: Auto-discovers `MOONSHOT_API_KEY` / `KIMI_API_KEY` or `~/.kimi-code/config.toml` and queries Moonshot `GET /v1/users/me/balance`.
+  - **ZCode**: Auto-discovers `ZHIPU_API_KEY` / `BIGMODEL_API_KEY` / `ZAI_API_KEY` or `~/.zcode/v2/` configs and queries BigModel / Z.ai `GET /api/monitor/usage/quota/limit` (5h & 7d windows).
+  - **MiniMax Code**: Auto-discovers `MINIMAX_SUBSCRIPTION_KEY` / `MINIMAX_API_KEY` or `~/.minimax/` and queries `coding_plan/remains`.
+  - **OpenCode & Hermes**: Auto-discovers multi-provider credentials (`~/.local/share/opencode/auth.json`, `~/.hermes/.env` & `config.yaml`) and queries **OpenRouter** (`/api/v1/credits`), **DeepSeek** (`/user/balance`), **Moonshot** (`/v1/users/me/balance`), or **xAI**.
+  - **Grok Build**: Queries xAI Management API `GET /v1/billing/teams/{team_id}/prepaid/balance` via `XAI_MANAGEMENT_API_KEY` + `XAI_TEAM_ID` or `~/.grok/config.json`.
+  - **Cursor**: Queries Cursor Team Admin API `POST /teams/spend` via `CURSOR_ADMIN_API_KEY` or `~/.cursor/config.json`.
+  - **Qoder & Muse Code**: Reads local cached quota/usage JSON files if present, falling back cleanly to Syzygy local telemetry.
+- **Per-Agent `minBalance` Protection Floor**: Extended generic CLI agent Usage Limits with an optional minimum balance floor alongside daily jobs, tokens, and USD cost caps; Agent Fleet cards now display live balance and quota progress bars for all registered agents.
+
 ## [2.0.1] - 2026-12-26
 
 ### Fixed & Improved

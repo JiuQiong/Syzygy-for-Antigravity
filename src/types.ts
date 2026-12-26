@@ -320,6 +320,23 @@ export interface GenericAgentModelsState {
   models: GenericAgentModelInfo[];
 }
 
+export interface AgentQuotaWindow {
+  label: string;
+  usedPercent: number;
+  remainingText?: string | null;
+  resetsAt?: number | null;
+}
+
+export interface AgentBalanceSnapshot {
+  provider: string;
+  totalBalance: string | null;
+  numericBalance: number | null;
+  currency: string | null;
+  quotaWindows?: AgentQuotaWindow[];
+  detail?: string | null;
+  updatedAt: number;
+}
+
 export interface GenericAgentUsageState {
   todayDate: string;
   todayJobs: number;
@@ -329,6 +346,7 @@ export interface GenericAgentUsageState {
   monthJobs: number;
   monthTokens: number;
   monthCostUsd: number;
+  balance?: AgentBalanceSnapshot | null;
   updatedAt: number;
 }
 
@@ -488,6 +506,8 @@ export interface GenericCliLimitConfig {
   maxDailyTokens: number | null;
   /** Max allowed reported USD cost per calendar day, null = unlimited */
   maxDailyCostUsd: number | null;
+  /** Min allowed account balance floor (when live balance API is available), null = unlimited */
+  minBalance?: number | null;
 }
 
 export interface UsageGuardSettings {

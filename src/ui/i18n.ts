@@ -159,6 +159,7 @@ export interface I18nStrings {
   settingsCliDayJobsCap: string;
   settingsCliDayTokCap: string;
   settingsCliDayCostCap: string;
+  settingsCliMinBal: string;
   settingsCurrentReadout: string;
   settingsSwitchOn: string;
   settingsSwitchOff: string;
@@ -375,6 +376,7 @@ const ZH: I18nStrings = {
   settingsCliDayJobsCap: '当日任务数上限 (留空不限)',
   settingsCliDayTokCap: '当日 Token 上限 (留空不限)',
   settingsCliDayCostCap: '当日费用上限 USD (留空不限)',
+  settingsCliMinBal: '最低余额保护线 (留空不限)',
   settingsCurrentReadout: '当前读数：',
   settingsSwitchOn: '开',
   settingsSwitchOff: '关',
@@ -591,6 +593,7 @@ const EN: I18nStrings = {
   settingsCliDayJobsCap: 'Daily Jobs Cap (empty = off)',
   settingsCliDayTokCap: 'Daily Token Cap (empty = off)',
   settingsCliDayCostCap: 'Daily Cost Cap USD (empty = off)',
+  settingsCliMinBal: 'Min Balance Floor (empty = off)',
   settingsCurrentReadout: 'Current: ',
   settingsSwitchOn: 'ON',
   settingsSwitchOff: 'OFF',

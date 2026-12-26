@@ -128,6 +128,18 @@ export class AdapterRegistry {
     }
   }
 
+  async refreshAllRegisteredUsage(forceRefresh = false): Promise<void> {
+    const tasks: Array<Promise<void>> = [];
+    for (const adapter of this.adapters.values()) {
+      if (adapter.refreshUsageAsync) {
+        tasks.push(adapter.refreshUsageAsync(forceRefresh));
+      }
+    }
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks);
+    }
+  }
+
   getAllHealthSnapshots(
     guard: UsageGuardSettings,
     forceRefresh = false,

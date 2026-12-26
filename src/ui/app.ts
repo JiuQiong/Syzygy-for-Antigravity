@@ -1184,9 +1184,41 @@ function renderAgentStatePill(
 function renderGenericCliFleetCard(ag: AgentHealthSnapshot, s: SyzygySettings): string {
   const t = T();
   const u = ag.genericUsage;
+  const bal = u?.balance ?? null;
   const lim = isGenericCliAgentId(ag.id) ? s.usageGuard.cliAgents?.[ag.id] : undefined;
   const jobsCap = lim?.maxDailyJobs;
   const jobsPct = jobsCap && jobsCap > 0 && u ? Math.min(100, (u.todayJobs / jobsCap) * 100) : null;
+
+  const balCur = bal?.currency ? `${bal.currency} ` : '';
+  const balDisplay = bal?.totalBalance
+    ? `${balCur}${bal.totalBalance}`
+    : bal?.detail
+      ? bal.detail
+      : null;
+
+  const quotaBarsHtml =
+    bal?.quotaWindows && bal.quotaWindows.length > 0
+      ? `<div class="quota-stack">
+           ${bal.quotaWindows
+             .map((w) => {
+               const used = Math.max(0, Math.min(100, w.usedPercent));
+               const lvl = used >= 85 ? 'danger' : used >= 60 ? 'warn' : 'good';
+               const fillCls = used >= 85 ? 'danger' : used >= 60 ? 'warn' : '';
+               return `
+                 <div class="quota-row">
+                   <div class="quota-row-head">
+                     <span class="quota-row-name">${esc(w.label)}</span>
+                     <span class="quota-row-pct ${lvl}">${esc(t.quotaUsed)} ${used}%${w.remainingText ? ` · ${esc(w.remainingText)}` : ''}</span>
+                   </div>
+                   <div class="quota-meter">
+                     <div class="quota-fill ${fillCls}" style="width:${used}%"></div>
+                   </div>
+                 </div>
+               `;
+             })
+             .join('')}
+         </div>`
+      : '';
 
   return `
     <div class="agent-status-card ${ag.runningJobs > 0 ? 'working' : ''}">
@@ -1194,25 +1226,34 @@ function renderGenericCliFleetCard(ag: AgentHealthSnapshot, s: SyzygySettings): 
         <span class="agent-card-title">
           <span class="badge agent-${esc(ag.id)}">${esc(ag.shortName)}</span>
           <span>${esc(ag.displayName)}</span>
+          ${bal?.provider ? `<span class="badge">${esc(bal.provider)}</span>` : ''}
         </span>
         ${renderAgentStatePill(ag.runningJobs, ag.activeInRouting, ag.available)}
       </div>
       <div class="dsh-metric-grid">
-        <div class="dsh-metric-box">
-          <span class="dsh-metric-label">${esc(t.cliTodayJobs)}</span>
-          <span class="dsh-metric-val">${u ? fmtNum(u.todayJobs) : '0'}</span>
-        </div>
+        ${
+          balDisplay
+            ? `<div class="dsh-metric-box">
+                 <span class="dsh-metric-label">${esc(t.dshBalance)}</span>
+                 <span class="dsh-metric-val" style="color:var(--argus-emerald)" title="${esc(bal?.detail ?? balDisplay)}">${esc(balDisplay)}</span>
+               </div>`
+            : `<div class="dsh-metric-box">
+                 <span class="dsh-metric-label">${esc(t.cliTodayJobs)}</span>
+                 <span class="dsh-metric-val">${u ? fmtNum(u.todayJobs) : '0'}</span>
+               </div>`
+        }
         <div class="dsh-metric-box">
           <span class="dsh-metric-label">${esc(t.cliTodayTok)}</span>
           <span class="dsh-metric-val">${u ? fmtCompact(u.todayTokens) : '0'}</span>
         </div>
         <div class="dsh-metric-box">
-          <span class="dsh-metric-label">${esc(u && u.todayCostUsd > 0 ? t.cliTodayCost : t.cliMonthJobs)}</span>
-          <span class="dsh-metric-val">${u && u.todayCostUsd > 0 ? `$${u.todayCostUsd.toFixed(2)}` : fmtNum(u?.monthJobs ?? 0)}</span>
+          <span class="dsh-metric-label">${esc(u && u.todayCostUsd > 0 ? t.cliTodayCost : balDisplay ? t.cliTodayJobs : t.cliMonthJobs)}</span>
+          <span class="dsh-metric-val">${u && u.todayCostUsd > 0 ? `$${u.todayCostUsd.toFixed(2)}` : balDisplay ? fmtNum(u?.todayJobs ?? 0) : fmtNum(u?.monthJobs ?? 0)}</span>
         </div>
       </div>
+      ${quotaBarsHtml}
       ${
-        jobsPct !== null
+        !quotaBarsHtml && jobsPct !== null
           ? `<div class="quota-meter"><div class="quota-fill ${jobsPct >= 90 ? 'danger' : jobsPct >= 65 ? 'warn' : 'cyan'}" style="width:${jobsPct.toFixed(1)}%"></div></div>`
           : ''
       }
@@ -2895,6 +2936,7 @@ function formatLocalizedLimitSummary(agentId: BuiltInAgentId): string {
 
   // Generic CLI agent
   const gu = ag.genericUsage;
+  const bal = gu?.balance ?? null;
   const jobs = gu?.todayJobs ?? 0;
   const toks = gu?.todayTokens ?? 0;
   const cost = gu?.todayCostUsd ?? 0;
@@ -2903,6 +2945,13 @@ function formatLocalizedLimitSummary(agentId: BuiltInAgentId): string {
     `${fmtCompact(toks)} tok`,
   ];
   if (cost > 0) parts.push(`$${cost.toFixed(2)}`);
+  if (bal?.totalBalance) {
+    const bCur = bal.currency ? `${bal.currency} ` : '';
+    parts.push(en ? `Balance ${bCur}${bal.totalBalance}` : `余额 ${bCur}${bal.totalBalance}`);
+  } else if (bal?.quotaWindows?.length) {
+    const w = bal.quotaWindows[0];
+    parts.push(`${w.label}: ${w.usedPercent}%`);
+  }
   const metrics = parts.join(' · ');
 
   const cfg = isGenericCliAgentId(agentId) ? guard.cliAgents?.[agentId] : undefined;
@@ -2922,6 +2971,20 @@ function formatLocalizedLimitSummary(agentId: BuiltInAgentId): string {
   }
   if (cfg.maxDailyCostUsd !== null && cost >= cfg.maxDailyCostUsd) {
     violations.push(en ? `Cost $${cost.toFixed(2)} >= $${cfg.maxDailyCostUsd}` : `今日费用 $${cost.toFixed(2)} 已达上限 $${cfg.maxDailyCostUsd}`);
+  }
+  if (
+    cfg.minBalance !== null &&
+    cfg.minBalance !== undefined &&
+    bal?.numericBalance !== null &&
+    bal?.numericBalance !== undefined &&
+    bal.numericBalance <= cfg.minBalance
+  ) {
+    const bCur = bal.currency ? `${bal.currency} ` : '';
+    violations.push(
+      en
+        ? `Balance ${bCur}${bal.numericBalance.toFixed(2)} below floor ${cfg.minBalance}`
+        : `账户余额 ${bCur}${bal.numericBalance.toFixed(2)} 低于保护线 ${cfg.minBalance}`,
+    );
   }
   if (violations.length > 0) return violations.join(en ? '; ' : '；');
   return en ? `Within limit (${metrics})` : `用量正常 (${metrics})`;
@@ -3047,6 +3110,7 @@ function renderConnectedLimitCards(s: SyzygySettings): string {
       maxDailyJobs: null,
       maxDailyTokens: null,
       maxDailyCostUsd: null,
+      minBalance: null,
     };
     return `
       <div class="setting-card highlight-guard">
@@ -3070,6 +3134,10 @@ function renderConnectedLimitCards(s: SyzygySettings): string {
           <div class="field">
             <label for="cfg-guard-cli-${esc(cliId)}-cost">${esc(t.settingsCliDayCostCap)}</label>
             <input id="cfg-guard-cli-${esc(cliId)}-cost" data-cli-limit-field="${esc(cliId)}:maxDailyCostUsd" type="number" step="0.5" min="0" class="input" value="${cfg.maxDailyCostUsd ?? ''}" placeholder="5" />
+          </div>
+          <div class="field">
+            <label for="cfg-guard-cli-${esc(cliId)}-bal">${esc(t.settingsCliMinBal)}</label>
+            <input id="cfg-guard-cli-${esc(cliId)}-bal" data-cli-limit-field="${esc(cliId)}:minBalance" type="number" step="1" min="0" class="input" value="${cfg.minBalance ?? ''}" placeholder="5" />
           </div>
         </div>
       </div>
@@ -3426,7 +3494,7 @@ function bindRoutingEvents(): void {
     viewHostEl.querySelectorAll<HTMLInputElement>('[data-cli-limit-field]').forEach((inp) => {
       const [cliId, field] = (inp.dataset.cliLimitField ?? '').split(':') as [
         GenericCliAgentId,
-        'maxDailyJobs' | 'maxDailyTokens' | 'maxDailyCostUsd',
+        'maxDailyJobs' | 'maxDailyTokens' | 'maxDailyCostUsd' | 'minBalance',
       ];
       if (!cliId || !field) return;
       const cur = nextCliAgents[cliId] ?? {
@@ -3434,6 +3502,7 @@ function bindRoutingEvents(): void {
         maxDailyJobs: null,
         maxDailyTokens: null,
         maxDailyCostUsd: null,
+        minBalance: null,
       };
       nextCliAgents[cliId] = { ...cur, [field]: parseNullableInput(inp.value) };
     });
