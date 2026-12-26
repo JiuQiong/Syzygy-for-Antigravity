@@ -19,6 +19,129 @@ export function resolveDshHome(): string {
   return envHome || path.join(os.homedir(), '.dsh');
 }
 
+/**
+ * Discover all cordis.patch.yml files across DSH home and profiles (desktop, web, cli, tui, headless, etc.).
+ */
+export function discoverDshPatchFiles(dshHome = resolveDshHome()): string[] {
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+  const add = (fp: string) => {
+    const key = process.platform === 'win32' ? fp.toLowerCase() : fp;
+    if (seen.has(key)) return;
+    if (fs.existsSync(fp)) {
+      seen.add(key);
+      ordered.push(fp);
+    }
+  };
+
+  add(path.join(dshHome, 'cordis.patch.yml'));
+  const profilesDir = path.join(dshHome, 'profiles');
+  if (fs.existsSync(profilesDir)) {
+    const priority = ['headless', 'cli', 'tui', 'default', 'web', 'desktop'];
+    for (const p of priority) {
+      add(path.join(profilesDir, p, 'cordis.patch.yml'));
+    }
+    try {
+      for (const entry of fs.readdirSync(profilesDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        add(path.join(profilesDir, entry.name, 'cordis.patch.yml'));
+      }
+    } catch {
+      // Ignore unreadable profiles directory
+    }
+  }
+  return ordered;
+}
+
+function findApiKeyInValue(val: unknown, preferDeepSeek = false): string | null {
+  if (!val || typeof val !== 'object') return null;
+  if (Array.isArray(val)) {
+    // First pass: entries explicitly mentioning deepseek
+    for (const item of val) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const idStr = `${String(rec.id ?? '')} ${String(rec.name ?? '')} ${String(rec.provider ?? '')}`.toLowerCase();
+      if (idStr.includes('deepseek')) {
+        const hit = findApiKeyInValue(rec.config ?? rec, false);
+        if (hit) return hit;
+      }
+    }
+    if (!preferDeepSeek) {
+      for (const item of val) {
+        const hit = findApiKeyInValue(item, false);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
+
+  const obj = val as Record<string, unknown>;
+  // Check deepseek-official / deepseek nested provider objects first
+  for (const key of ['deepseek-official', 'deepseek', 'deepseek-api']) {
+    if (obj[key] && typeof obj[key] === 'object') {
+      const hit = findApiKeyInValue(obj[key], false);
+      if (hit) return hit;
+    }
+  }
+  if (!preferDeepSeek) {
+    for (const key of ['apiKey', 'api_key', 'apikey', 'token', 'key']) {
+      const v = obj[key];
+      if (typeof v === 'string') {
+        const trimmed = v.trim();
+        if (trimmed.length >= 16 && !trimmed.startsWith('${') && !trimmed.includes(' ')) {
+          return trimmed;
+        }
+      }
+    }
+  }
+  for (const [k, v] of Object.entries(obj)) {
+    if (!v || typeof v !== 'object') continue;
+    const isDeepSeekBranch = k.toLowerCase().includes('deepseek');
+    if (preferDeepSeek && !isDeepSeekBranch && k !== 'providers' && k !== 'config') continue;
+    const hit = findApiKeyInValue(v, preferDeepSeek && !isDeepSeekBranch);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/**
+ * Resolve DeepSeek Official API key for read-only balance query (`GET /user/balance`).
+ * Checked in order: DEEPSEEK_API_KEY env var -> all DSH cordis.patch.yml files -> DSH credential JSON files.
+ * Never persisted or logged.
+ */
+export function resolveDeepSeekApiKey(dshHome = resolveDshHome()): string | null {
+  const envKey = process.env.DEEPSEEK_API_KEY?.trim();
+  if (envKey && envKey.length >= 16) return envKey;
+
+  for (const fp of discoverDshPatchFiles(dshHome)) {
+    try {
+      const parsed = YAML.parse(fs.readFileSync(fp, 'utf8'), { strict: false });
+      const key = findApiKeyInValue(parsed, true);
+      if (key) return key;
+    } catch {
+      // Ignore malformed YAML
+    }
+  }
+
+  const credCandidates = [
+    path.join(dshHome, 'credentials.json'),
+    path.join(dshHome, 'storages', 'credentials.json'),
+    path.join(dshHome, 'storages', 'secrets.json'),
+  ];
+  for (const fp of credCandidates) {
+    if (!fs.existsSync(fp)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+      const key = findApiKeyInValue(parsed, true);
+      if (key) return key;
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
+
+  return null;
+}
+
 function getFileMtimeMs(filePath: string): number | null {
   try {
     return fs.statSync(filePath).mtimeMs;
@@ -181,8 +304,7 @@ interface PatchRow {
 
 export class DshConfigReader {
   private cachedLaunch: ResolvedDshLaunch | null = null;
-  private lastDesktopMtime: number | null | undefined = undefined;
-  private lastWebMtime: number | null | undefined = undefined;
+  private lastPatchSig = '';
   private cachedModels: DshModelsState | null = null;
   private cachedPiAiProviders: Record<string, unknown> | null = null;
 
@@ -272,17 +394,10 @@ export class DshConfigReader {
 
   readModelsState(): DshModelsState {
     const dshHome = resolveDshHome();
-    const desktopPatch = path.join(dshHome, 'profiles', 'desktop', 'cordis.patch.yml');
-    const webPatch = path.join(dshHome, 'profiles', 'web', 'cordis.patch.yml');
+    const patchFiles = discoverDshPatchFiles(dshHome);
+    const patchSig = patchFiles.map((fp) => `${fp}:${getFileMtimeMs(fp) ?? 0}`).join('|');
 
-    const desktopMtime = getFileMtimeMs(desktopPatch);
-    const webMtime = getFileMtimeMs(webPatch);
-
-    if (
-      this.cachedModels &&
-      desktopMtime === this.lastDesktopMtime &&
-      webMtime === this.lastWebMtime
-    ) {
+    if (this.cachedModels && patchSig === this.lastPatchSig) {
       return this.cachedModels;
     }
 
@@ -305,7 +420,7 @@ export class DshConfigReader {
     }
 
     let sourcePath: string | null = null;
-    for (const fp of [webPatch, desktopPatch]) {
+    for (const fp of patchFiles) {
       const rows = this.parsePatchFile(fp);
       if (rows.length === 0) continue;
       sourcePath = fp;
@@ -392,8 +507,7 @@ export class DshConfigReader {
       else providerCounts.set(m.provider, { id: m.provider, label: m.providerLabel, modelCount: 1 });
     }
 
-    this.lastDesktopMtime = desktopMtime;
-    this.lastWebMtime = webMtime;
+    this.lastPatchSig = patchSig;
     this.cachedPiAiProviders =
       Object.keys(mergedPiAiProviders).length > 0 ? mergedPiAiProviders : null;
     this.cachedModels = {

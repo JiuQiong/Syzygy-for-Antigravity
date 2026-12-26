@@ -2,6 +2,16 @@
 
 All notable changes to **Syzygy for Antigravity** are documented in this file.
 
+## [2.0.1] - 2026-12-26
+
+### Fixed & Improved
+- **Standalone DeepSeek Harness (DSH) CLI Balance & Cost Fallback**:
+  - Added multi-profile `cordis.patch.yml` discovery (`~/.dsh/cordis.patch.yml` and `~/.dsh/profiles/*/cordis.patch.yml`) plus `DEEPSEEK_API_KEY` detection.
+  - When Desktop `dsh-usage/provider-snapshots.json` is absent, automatically queries DeepSeek's official read-only balance endpoint (`GET https://api.deepseek.com/user/balance`, 60s cached, 3s timeout) to display live account balance.
+  - When Desktop `dsh-usage/usage-ledger.json` is absent, aggregates local `~/.dsh/storages/session_projcache/sessions/*.json` token records and estimates today/month spend using DeepSeek's official peak/off-peak CNY/USD pricing (clearly marked with `≈`).
+- **Auto-Open Syzygy Side Pane on Dispatch / Resume**:
+  - Updated `rules/AGENTS.md`, `skills/syzygy/SKILL.md`, and MCP dispatch/resume tool guidance to immediately invoke `open_syzygy_monitor` right after dispatching or resuming tasks (matching Codex Monitor behavior).
+
 ## [2.0.0] - 2026-12-25
 
 ### Added

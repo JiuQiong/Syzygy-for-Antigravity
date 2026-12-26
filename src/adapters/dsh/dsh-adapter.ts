@@ -187,6 +187,10 @@ export class DshAdapter implements AgentAdapter {
     }
   }
 
+  async refreshUsageAsync(forceRefresh = false): Promise<void> {
+    await this.usageReader.refreshApiBalanceIfNeeded(forceRefresh);
+  }
+
   private syncSessionTelemetry(job: SyzygyJob): void {
     if (!job.sessionId) return;
     const { contextPressure, perfStats } = this.usageReader.readSessionTelemetry(job.sessionId);
@@ -205,13 +209,14 @@ export class DshAdapter implements AgentAdapter {
   checkUsageLimit(guard: UsageGuardSettings, forceRefresh = false): UsageLimitCheckResult {
     const usage = this.usageReader.readUsageState(forceRefresh);
     const primaryBal = usage?.balances?.[0] ?? null;
-    const currency = primaryBal?.currency ?? '';
+    const currency = primaryBal?.currency ?? usage?.currency ?? '';
+    const estPrefix = usage?.estimated ? '≈' : '';
     const todayCost = usage?.todayCost ?? 0;
     const monthCost = usage?.monthCost ?? 0;
 
     const parts: string[] = [
-      `今日 ${currency ? `${currency} ` : ''}${todayCost.toFixed(2)}`,
-      `本月 ${currency ? `${currency} ` : ''}${monthCost.toFixed(2)}`,
+      `今日 ${estPrefix}${currency ? `${currency} ` : ''}${todayCost.toFixed(2)}`,
+      `本月 ${estPrefix}${currency ? `${currency} ` : ''}${monthCost.toFixed(2)}`,
     ];
     if (primaryBal?.totalBalance) {
       parts.push(`余额 ${currency ? `${currency} ` : ''}${primaryBal.totalBalance}`);

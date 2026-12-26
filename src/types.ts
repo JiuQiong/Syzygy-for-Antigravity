@@ -419,6 +419,11 @@ export interface DshUsageState {
   totalRecordedCost: number;
   totalRecordedCalls: number;
   updatedAt: number | null;
+  /** Currency inferred for today/month spend (e.g. CNY or USD) */
+  currency?: string | null;
+  /** True when today/month spend was estimated from local session token logs (CLI-only DSH without usage-ledger.json) */
+  estimated?: boolean;
+  source?: 'desktop' | 'api-and-sessions' | 'sessions-estimated' | 'api-only';
 }
 
 export interface LocalAgentSession {

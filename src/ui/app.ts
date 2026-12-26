@@ -1288,7 +1288,9 @@ function renderAgentFleetPanel(): void {
     } else if (id === 'dsh') {
       const du = ag.dshUsage;
       const bal = du?.balances?.[0];
-      const cur = bal?.currency ? `${bal.currency} ` : '';
+      const curCode = bal?.currency ?? du?.currency ?? '';
+      const cur = curCode ? `${curCode} ` : '';
+      const est = du?.estimated ? '≈' : '';
       const dayCap = s.usageGuard.dsh.maxDailyCost;
       const dayPct =
         dayCap && dayCap > 0 && du ? Math.min(100, (du.todayCost / dayCap) * 100) : null;
@@ -1300,12 +1302,12 @@ function renderAgentFleetPanel(): void {
               <span class="dsh-metric-val" style="color:var(--argus-emerald)">${bal?.totalBalance ? esc(`${cur}${bal.totalBalance}`) : '—'}</span>
             </div>
             <div class="dsh-metric-box">
-              <span class="dsh-metric-label">${esc(t.dshToday)}</span>
-              <span class="dsh-metric-val">${esc(`${cur}${du.todayCost.toFixed(2)}`)}</span>
+              <span class="dsh-metric-label">${esc(t.dshToday)}${du.estimated ? (uiLang === 'en' ? ' (Est.)' : ' (估)') : ''}</span>
+              <span class="dsh-metric-val">${esc(`${est}${cur}${du.todayCost.toFixed(2)}`)}</span>
             </div>
             <div class="dsh-metric-box">
-              <span class="dsh-metric-label">${esc(t.dshMonth)}</span>
-              <span class="dsh-metric-val">${esc(`${cur}${du.monthCost.toFixed(2)}`)}</span>
+              <span class="dsh-metric-label">${esc(t.dshMonth)}${du.estimated ? (uiLang === 'en' ? ' (Est.)' : ' (估)') : ''}</span>
+              <span class="dsh-metric-val">${esc(`${est}${cur}${du.monthCost.toFixed(2)}`)}</span>
             </div>
           </div>
           ${
@@ -2841,13 +2843,15 @@ function formatLocalizedLimitSummary(agentId: BuiltInAgentId): string {
   if (agentId === 'dsh') {
     const du = ag.dshUsage;
     const bal = du?.balances?.[0] ?? null;
-    const cur = bal?.currency ? `${bal.currency} ` : '';
+    const curCode = bal?.currency ?? du?.currency ?? '';
+    const cur = curCode ? `${curCode} ` : '';
+    const est = du?.estimated ? '≈' : '';
     const todayCost = du?.todayCost ?? 0;
     const monthCost = du?.monthCost ?? 0;
 
     const parts: string[] = [
-      en ? `Today ${cur}${todayCost.toFixed(2)}` : `今日 ${cur}${todayCost.toFixed(2)}`,
-      en ? `Month ${cur}${monthCost.toFixed(2)}` : `本月 ${cur}${monthCost.toFixed(2)}`,
+      en ? `Today ${est}${cur}${todayCost.toFixed(2)}` : `今日 ${est}${cur}${todayCost.toFixed(2)}`,
+      en ? `Month ${est}${cur}${monthCost.toFixed(2)}` : `本月 ${est}${cur}${monthCost.toFixed(2)}`,
     ];
     if (bal?.totalBalance) {
       parts.push(en ? `Balance ${cur}${bal.totalBalance}` : `余额 ${cur}${bal.totalBalance}`);

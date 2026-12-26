@@ -11,7 +11,33 @@ const repoRoot = path.resolve(__dirname, '..');
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'syzygy-smoke-'));
 const testDataDir = path.join(tmpDir, 'data');
+const testDshHome = path.join(tmpDir, 'dsh-home');
 fs.mkdirSync(testDataDir, { recursive: true });
+// Simulate a standalone DSH CLI environment (NO dsh-usage/ directory, only session_projcache tokens)
+const projSessionsDir = path.join(testDshHome, 'storages', 'session_projcache', 'sessions');
+fs.mkdirSync(projSessionsDir, { recursive: true });
+fs.writeFileSync(
+  path.join(projSessionsDir, 'cli_sess_1.json'),
+  JSON.stringify({
+    record: {
+      identity: { createdAt: Date.now(), model: 'deepseek-flash' },
+      rows: {
+        tokenUsage: {
+          val: {
+            totals: {
+              uncachedInputTokens: 250_000,
+              cacheReadTokens: 1_000_000,
+              cacheWriteTokens: 0,
+              outputTokens: 50_000,
+            },
+          },
+        },
+        sessionStats: { val: { turns: 4 } },
+      },
+    },
+  }),
+  'utf8',
+);
 
 // 1. PreToolUse guard hook tests
 function runGuard(cmd) {
@@ -40,7 +66,10 @@ assert.ok(fs.existsSync(serverEntry), 'dist/server.mjs must exist (run `npm run 
 const child = spawn(
   process.execPath,
   [serverEntry, '--data-dir', testDataDir, '--cwd', repoRoot],
-  { stdio: ['pipe', 'pipe', 'pipe'] },
+  {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, DSH_HOME: testDshHome, DEEPSEEK_API_KEY: '' },
+  },
 );
 
 let buf = '';
@@ -92,7 +121,7 @@ try {
     clientInfo: { name: 'syzygy-smoke', version: '2.0.0' },
   });
   assert.equal(initRes.result?.serverInfo?.name, 'syzygy');
-  assert.equal(initRes.result?.serverInfo?.version, '2.0.0');
+  assert.equal(initRes.result?.serverInfo?.version, '2.0.1');
   child.stdin.write(
     `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} })}\n`,
   );
@@ -204,6 +233,14 @@ try {
   assert.ok(!updRes.result?.isError, 'ui_update_settings should succeed');
   const snapSc = updRes.result?.structuredContent;
   assert.equal(snapSc?.registeredAgentIds?.length, 12, 'all 12 built-in agents should be registered now');
+
+  // Verify standalone DSH CLI session-based cost estimation fallback (when dsh-usage/ does not exist)
+  const dshUsage = snapSc?.agents?.dsh?.dshUsage;
+  assert.ok(dshUsage, 'DSH CLI-only fallback should produce dshUsage even without dsh-usage/');
+  assert.equal(dshUsage.estimated, true, 'DSH CLI-only cost should be marked estimated');
+  assert.equal(dshUsage.source, 'sessions-estimated');
+  assert.ok(dshUsage.todayCost > 0 && dshUsage.monthCost > 0, 'DSH CLI-only today/month estimated cost should be > 0');
+  console.log(`[PASS] DSH CLI-only session cost estimation fallback (today≈${dshUsage.currency} ${dshUsage.todayCost})`);
 
   const saved = JSON.parse(fs.readFileSync(path.join(testDataDir, 'settings.json'), 'utf8'));
   assert.equal(saved.version, 2);

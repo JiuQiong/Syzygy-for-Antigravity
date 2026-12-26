@@ -129,6 +129,12 @@ if (registry.isRegistered('codex')) {
 
 const router = new SyzygyRouter(registry, settingsStore, store);
 
+async function maybeRefreshExternalUsage(forceRefresh = false): Promise<void> {
+  if (registry.isRegistered('dsh')) {
+    await registry.dsh.refreshUsageAsync(forceRefresh);
+  }
+}
+
 function buildDashboardSnapshot(
   selectedJobId?: string | null,
   selectedBatchId?: string | null,
@@ -151,7 +157,7 @@ function buildDashboardSnapshot(
 
 const server = new McpServer({
   name: 'syzygy',
-  version: '2.0.0',
+  version: '2.0.1',
 });
 
 // 1. UI HTML Resource (read fresh per request)
@@ -207,6 +213,7 @@ registerAppTool(
     },
   },
   async (args) => {
+    await maybeRefreshExternalUsage(false);
     const snapshot = buildDashboardSnapshot(args?.job_id, args?.batch_id, args?.limit ?? 40);
     const s = snapshot.settings;
     const modeDesc =
@@ -248,6 +255,7 @@ server.registerTool(
     },
   },
   async (args) => {
+    await maybeRefreshExternalUsage(Boolean(args?.force_refresh));
     const settings = settingsStore.getSettings();
     const agents = registry.getAllHealthSnapshots(settings.usageGuard, Boolean(args?.force_refresh));
     const registeredIds = registry.listRegisteredIds();
@@ -278,7 +286,7 @@ registerAppTool(
   {
     title: 'Dispatch Syzygy Task',
     description:
-      'ONLY call when the user explicitly requests using Syzygy, external CLI agents, or multi-agent / complexity-routed dispatch. Routes a task to registered agents (single or dual-agent parallel) according to explicit `agent` or saved High/Medium/Low complexity routing, enforcing usage limits when enabled.',
+      'ONLY call when the user explicitly requests using Syzygy, external CLI agents, or multi-agent / complexity-routed dispatch. Routes a task to registered agents (single or dual-agent parallel) according to explicit `agent` or saved High/Medium/Low complexity routing, enforcing usage limits when enabled. Always pass wait=false and IMMEDIATELY call open_syzygy_monitor({ job_id }) (or { batch_id }) right after dispatching so the Syzygy side pane opens automatically, then call syzygy_wait.',
     inputSchema: {
       prompt: z.string().min(1).describe('Task instructions.'),
       title: z.string().optional().describe('Short readable task title.'),
@@ -377,12 +385,14 @@ registerAppTool(
     }
     if (res.batchId) {
       lines.push(
-        `Batch ID: ${res.batchId}. Call open_syzygy_monitor({ batch_id: "${res.batchId}" }) to monitor, and syzygy_wait({ batch_id: "${res.batchId}" }) for external jobs.`,
+        `Batch ID: ${res.batchId}. NEXT STEP (REQUIRED): Immediately call open_syzygy_monitor({ batch_id: "${res.batchId}" }) to auto-open the Syzygy side pane, then call syzygy_wait({ batch_id: "${res.batchId}" }) for external jobs.`,
       );
-    } else if (externalJobs.length === 1) {
-      const j = externalJobs[0];
+    } else if (res.jobs.length === 1) {
+      const j = res.jobs[0];
       lines.push(
-        `Call open_syzygy_monitor({ job_id: "${j.id}" }) to monitor live progress, and syzygy_wait({ job_id: "${j.id}" }) to collect the final result.`,
+        j.hostManaged
+          ? `NEXT STEP (REQUIRED): Immediately call open_syzygy_monitor({ job_id: "${j.id}" }) to auto-open the Syzygy side pane while you execute this host task.`
+          : `NEXT STEP (REQUIRED): Immediately call open_syzygy_monitor({ job_id: "${j.id}" }) to auto-open the Syzygy side pane, then call syzygy_wait({ job_id: "${j.id}" }) to collect the final result.`,
       );
     }
 
@@ -460,7 +470,7 @@ registerAppTool(
         (j) =>
           `- ${j.id} [${j.agentId.toUpperCase()}${j.complexity ? `/${j.complexity.toUpperCase()}` : ''}] "${j.title}"${j.hostManaged ? ' (HOST: execute yourself & complete via syzygy_host_task)' : ''}`,
       ),
-      `Call open_syzygy_monitor({ batch_id: "${res.batchId}" }) to watch live, and syzygy_wait({ batch_id: "${res.batchId}" }) to collect all external results.`,
+      `NEXT STEP (REQUIRED): Immediately call open_syzygy_monitor({ batch_id: "${res.batchId}" }) to auto-open the Syzygy side pane, then call syzygy_wait({ batch_id: "${res.batchId}" }) to collect all external results.`,
     ];
     return {
       content: [{ type: 'text', text: lines.join('\n') }],
@@ -528,7 +538,7 @@ registerAppTool(
           type: 'text',
           text: [
             ...warnings,
-            `Resumed ${job.agentId.toUpperCase()} job ${job.id} (session ${job.sessionId ?? 'N/A'}). Call syzygy_wait({ job_id: "${job.id}" }) to collect the follow-up result.`,
+            `Resumed ${job.agentId.toUpperCase()} job ${job.id} (session ${job.sessionId ?? 'N/A'}). NEXT STEP (REQUIRED): Immediately call open_syzygy_monitor({ job_id: "${job.id}" }) to auto-open the Syzygy side pane, then call syzygy_wait({ job_id: "${job.id}" }) to collect the follow-up result.`,
           ].join('\n'),
         },
       ],
@@ -774,6 +784,9 @@ registerAppTool(
     _meta: APP_ONLY_META,
   },
   async (args) => {
+    if (args?.force_refresh) {
+      await maybeRefreshExternalUsage(true);
+    }
     const snapshot = buildDashboardSnapshot(
       args?.job_id,
       args?.batch_id,
