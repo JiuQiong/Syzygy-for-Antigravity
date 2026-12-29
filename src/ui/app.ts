@@ -44,7 +44,7 @@ type StatusFilter = 'all' | 'running' | 'completed' | 'failed';
 type DispatchTab = 'smart' | 'single' | 'parallel' | 'blueprint';
 type SessionAgentTab = 'all' | 'codex' | 'dsh';
 
-const app = new App({ name: 'Syzygy', version: '2.0.0' }, {});
+const app = new App({ name: 'Syzygy', version: '2.2.0' }, {});
 
 const SYZYGY_EMBLEM_SVG = `
 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -105,6 +105,7 @@ let canUpdateContext = false;
 let isPolling = false;
 let pollTimer: number | null = null;
 let busyAction = false;
+let stoppingBgAgent: BuiltInAgentId | null = null;
 let toastText: string | null = null;
 let toastTimer: number | null = null;
 
@@ -945,6 +946,51 @@ function mountShell(): void {
       renderKpis();
     }
   });
+
+  fleetEl.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-fleet-action]');
+    if (!btn) return;
+    if (btn.dataset.fleetAction === 'stop-bg') {
+      const agentId = btn.dataset.agent as BuiltInAgentId | undefined;
+      if (agentId && !stoppingBgAgent) {
+        void stopBackgroundAgent(agentId);
+      }
+    }
+  });
+}
+
+async function stopBackgroundAgent(agentId: BuiltInAgentId): Promise<void> {
+  if (stoppingBgAgent) return;
+  stoppingBgAgent = agentId;
+  renderAgentFleetPanel();
+  try {
+    const res = await app.callServerTool({
+      name: 'ui_stop_background_agent',
+      arguments: { agent: agentId },
+    });
+    const sc = (res as {
+      structuredContent?: {
+        ok?: boolean;
+        reason?: string;
+        snapshot?: DashboardSnapshot;
+      };
+    })?.structuredContent;
+    if (sc?.snapshot) {
+      applySnapshot(sc.snapshot, false);
+    } else {
+      await fetchSnapshot(undefined, true);
+    }
+    if (sc?.ok) {
+      showToast(T().toastStoppedBg(agentFullLabel(agentId)));
+    } else {
+      showToast(T().toastStopBgFailed(sc?.reason || 'unknown'));
+    }
+  } catch (err) {
+    showToast(T().toastStopBgFailed(err instanceof Error ? err.message : String(err)));
+  } finally {
+    stoppingBgAgent = null;
+    renderAgentFleetPanel();
+  }
 }
 
 function renderAll(): void {
@@ -1017,7 +1063,7 @@ function renderNav(): void {
     .join('');
 
   const regCount = snapshot?.registeredAgentIds?.length ?? 1;
-  railMetaEl.innerHTML = `<span>${regCount}/${ALL_AGENT_IDS.length} Agents</span><span>v2.0</span>`;
+  railMetaEl.innerHTML = `<span>${regCount}/${ALL_AGENT_IDS.length} Agents</span><span>v2.2</span>`;
 }
 
 function renderTopbar(): void {
@@ -1163,22 +1209,66 @@ function renderCodexQuotaRow(win: RateLimitWindow, now: number): string {
   `;
 }
 
-function renderAgentStatePill(
-  runningJobs: number,
-  activeInRouting: boolean,
-  available = true,
-): string {
+function getAgentCardStateClass(ag: AgentHealthSnapshot): string {
+  const rt = ag.runtime;
+  if (rt) {
+    if (rt.state === 'working') {
+      return rt.workSource === 'native' ? 'working-native' : 'working';
+    }
+    if (rt.state === 'standby') return 'standby';
+    return '';
+  }
+  return ag.runningJobs > 0 ? 'working' : '';
+}
+
+function renderAgentStatePill(ag: AgentHealthSnapshot): string {
   const t = T();
-  if (!available) {
-    return `<span class="state-pill"><span class="state-dot"></span>${esc(t.agentStateOffline)}</span>`;
+  const rt = ag.runtime;
+
+  if (!ag.available) {
+    return `<span class="state-pill offline" title="${esc(rt?.detail ?? t.agentStateOffline)}"><span class="state-dot"></span>${esc(t.agentStateOffline)}</span>`;
   }
-  if (runningJobs > 0) {
-    return `<span class="state-pill working"><span class="state-dot"></span>${esc(t.agentStateWorking)} · ${runningJobs}</span>`;
+
+  const state =
+    rt?.state ??
+    (ag.runningJobs > 0 ? 'working' : ag.id === 'antigravity' ? 'online' : 'offline');
+  const tooltip = rt?.detail ?? '';
+
+  if (state === 'working') {
+    const src = rt?.workSource ?? 'assigned';
+    const assigned = rt?.assignedTaskCount ?? ag.runningJobs;
+    const native = rt?.nativeTaskCount ?? 0;
+
+    let suffix: string;
+    let srcClass: string;
+    if (src === 'both') {
+      suffix = t.agentStateWorkBoth;
+      srcClass = 'src-both';
+    } else if (src === 'native') {
+      suffix = native > 1 ? `${t.agentStateWorkNative}×${native}` : t.agentStateWorkNative;
+      srcClass = 'src-native';
+    } else {
+      suffix = assigned > 1 ? `${t.agentStateWorkAssigned}×${assigned}` : t.agentStateWorkAssigned;
+      srcClass = 'src-assigned';
+    }
+
+    return `<span class="state-pill working ${srcClass}" title="${esc(tooltip)}"><span class="state-dot"></span>${esc(t.agentStateWorking)} · ${esc(suffix)}</span>`;
   }
-  if (activeInRouting) {
-    return `<span class="state-pill active"><span class="state-dot"></span>${esc(t.agentStateActive)}</span>`;
+
+  if (state === 'online') {
+    return `<span class="state-pill online" title="${esc(tooltip)}"><span class="state-dot"></span>${esc(t.agentStateOnline)}</span>`;
   }
-  return `<span class="state-pill"><span class="state-dot"></span>${esc(t.agentStateIdle)}</span>`;
+
+  if (state === 'standby') {
+    const canStop = ag.id !== 'antigravity' && (rt?.backgroundPids?.length ?? 0) > 0;
+    const isStopping = stoppingBgAgent === ag.id;
+    const closeBtn = canStop
+      ? `<button type="button" class="state-close-btn" data-fleet-action="stop-bg" data-agent="${esc(ag.id)}" title="${esc(t.btnStopStandbyTitle)}" ${isStopping ? 'disabled' : ''}>${isStopping ? esc(t.btnStoppingStandby) : `× ${esc(t.btnStopStandby)}`}</button>`
+      : '';
+    return `<span class="state-pill-group"><span class="state-pill standby" title="${esc(tooltip)}"><span class="state-dot"></span>${esc(t.agentStateStandby)}</span>${closeBtn}</span>`;
+  }
+
+  return `<span class="state-pill offline" title="${esc(tooltip)}"><span class="state-dot"></span>${esc(t.agentStateOffline)}</span>`;
 }
 
 function renderGenericCliFleetCard(ag: AgentHealthSnapshot, s: SyzygySettings): string {
@@ -1221,14 +1311,14 @@ function renderGenericCliFleetCard(ag: AgentHealthSnapshot, s: SyzygySettings): 
       : '';
 
   return `
-    <div class="agent-status-card ${ag.runningJobs > 0 ? 'working' : ''}">
+    <div class="agent-status-card ${getAgentCardStateClass(ag)}">
       <div class="agent-card-head">
         <span class="agent-card-title">
           <span class="badge agent-${esc(ag.id)}">${esc(ag.shortName)}</span>
           <span>${esc(ag.displayName)}</span>
           ${bal?.provider ? `<span class="badge">${esc(bal.provider)}</span>` : ''}
         </span>
-        ${renderAgentStatePill(ag.runningJobs, ag.activeInRouting, ag.available)}
+        ${renderAgentStatePill(ag)}
       </div>
       <div class="dsh-metric-grid">
         ${
@@ -1285,13 +1375,13 @@ function renderAgentFleetPanel(): void {
         s.complexityRoutes.low.antigravityModel ||
         t.labelHostDefault;
       cards.push(`
-        <div class="agent-status-card ${ag.runningJobs > 0 ? 'working' : ''}">
+        <div class="agent-status-card ${getAgentCardStateClass(ag)}">
           <div class="agent-card-head">
             <span class="agent-card-title">
               <span class="badge agent-antigravity">AGY</span>
               <span>Antigravity</span>
             </span>
-            ${renderAgentStatePill(ag.runningJobs, ag.activeInRouting, true)}
+            ${renderAgentStatePill(ag)}
           </div>
           <div class="quota-row">
             <div class="quota-row-head">
@@ -1315,13 +1405,13 @@ function renderAgentFleetPanel(): void {
              </div>`
           : `<div class="quota-row"><div class="quota-row-sub"><span>${esc(t.quotaNoSnapshot)}</span></div></div>`;
       cards.push(`
-        <div class="agent-status-card ${ag.runningJobs > 0 ? 'working' : ''}">
+        <div class="agent-status-card ${getAgentCardStateClass(ag)}">
           <div class="agent-card-head">
             <span class="agent-card-title">
               <span class="badge agent-codex">Codex</span>
               ${q?.planType ? `<span class="badge">${esc(q.planType.toUpperCase())}</span>` : ''}
             </span>
-            ${renderAgentStatePill(ag.runningJobs, ag.activeInRouting, ag.available)}
+            ${renderAgentStatePill(ag)}
           </div>
           ${cxBody}
         </div>
@@ -1359,13 +1449,13 @@ function renderAgentFleetPanel(): void {
         `
         : `<div class="quota-row"><div class="quota-row-sub"><span>${esc(t.dshNoUsage)}</span></div></div>`;
       cards.push(`
-        <div class="agent-status-card ${ag.runningJobs > 0 ? 'working' : ''}">
+        <div class="agent-status-card ${getAgentCardStateClass(ag)}">
           <div class="agent-card-head">
             <span class="agent-card-title">
               <span class="badge agent-dsh">DSH</span>
               <span>DeepSeek Harness</span>
             </span>
-            ${renderAgentStatePill(ag.runningJobs, ag.activeInRouting, ag.available)}
+            ${renderAgentStatePill(ag)}
           </div>
           ${dshBody}
         </div>

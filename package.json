@@ -1,12 +1,12 @@
 {
   "name": "syzygy",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "license": "MIT",
   "author": "JiuQiong",
-  "homepage": "https://github.com/JiuQiong/syzygy#readme",
+  "homepage": "https://github.com/JiuQiong/Syzygy-for-Antigravity#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/JiuQiong/syzygy.git"
+    "url": "https://github.com/JiuQiong/Syzygy-for-Antigravity.git"
   },
   "type": "module",
   "description": "Syzygy — Unified multi-agent orchestration, High/Medium/Low complexity routing, manual agent registration, multi-agent usage limits, and Argus telemetry MCP App plugin for Google Antigravity.",
@@ -26,7 +26,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node tests/smoke.test.mjs"
+    "test": "node tests/runtime-probe.test.mjs && node tests/smoke.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.0.1",

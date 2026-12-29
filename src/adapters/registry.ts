@@ -17,18 +17,26 @@ import { CodexAdapter } from './codex/codex-adapter.js';
 import { DshAdapter } from './dsh/dsh-adapter.js';
 import { GenericCliAdapter } from './generic-cli/generic-cli-adapter.js';
 import { CLI_AGENT_PROFILES } from './generic-cli/profiles.js';
+import {
+  AgentRuntimeProbe,
+  type RuntimeClassificationContext,
+  type StopBackgroundResult,
+} from './runtime-probe.js';
 
 export class AdapterRegistry {
   /** Active registered adapters that can be dispatched and monitored. */
   private readonly adapters = new Map<AgentId, AgentAdapter>();
   /** Complete catalog of all 12 built-in adapter instances (for detection & manual registration). */
   private readonly catalog = new Map<BuiltInAgentId, AgentAdapter>();
+  private readonly store: JobStore;
+  readonly runtimeProbe = new AgentRuntimeProbe();
 
   readonly antigravity: AntigravityAdapter;
   readonly codex: CodexAdapter;
   readonly dsh: DshAdapter;
 
   constructor(store: JobStore) {
+    this.store = store;
     this.antigravity = new AntigravityAdapter(store);
     this.codex = new CodexAdapter(store);
     this.dsh = new DshAdapter(store);
@@ -129,7 +137,7 @@ export class AdapterRegistry {
   }
 
   async refreshAllRegisteredUsage(forceRefresh = false): Promise<void> {
-    const tasks: Array<Promise<void>> = [];
+    const tasks: Array<Promise<void>> = [this.runtimeProbe.refreshAsync(forceRefresh)];
     for (const adapter of this.adapters.values()) {
       if (adapter.refreshUsageAsync) {
         tasks.push(adapter.refreshUsageAsync(forceRefresh));
@@ -140,15 +148,81 @@ export class AdapterRegistry {
     }
   }
 
+  async refreshRuntimePresenceAsync(forceRefresh = false): Promise<void> {
+    await this.runtimeProbe.refreshAsync(forceRefresh);
+  }
+
+  private buildRuntimeContext(
+    installedByAgent: Partial<Record<BuiltInAgentId, boolean>>,
+  ): RuntimeClassificationContext {
+    const syzygyPidsByAgent: Partial<Record<BuiltInAgentId, Set<number>>> = {};
+    const syzygySessionIdsByAgent: Partial<Record<BuiltInAgentId, Set<string>>> = {};
+    const assignedCountsByAgent: Partial<Record<BuiltInAgentId, number>> = {};
+
+    for (const job of this.store.listRawJobs()) {
+      if (job.status !== 'running' && job.status !== 'queued') continue;
+      const aid = job.agentId as BuiltInAgentId;
+      assignedCountsByAgent[aid] = (assignedCountsByAgent[aid] ?? 0) + 1;
+      if (typeof job.pid === 'number' && job.pid > 0) {
+        let pids = syzygyPidsByAgent[aid];
+        if (!pids) {
+          pids = new Set<number>();
+          syzygyPidsByAgent[aid] = pids;
+        }
+        pids.add(job.pid);
+      }
+      if (job.sessionId) {
+        let sids = syzygySessionIdsByAgent[aid];
+        if (!sids) {
+          sids = new Set<string>();
+          syzygySessionIdsByAgent[aid] = sids;
+        }
+        sids.add(job.sessionId);
+      }
+    }
+
+    return {
+      syzygyPidsByAgent,
+      syzygySessionIdsByAgent,
+      assignedCountsByAgent,
+      installedByAgent,
+    };
+  }
+
+  async stopStandbyAgentAsync(
+    agentId: BuiltInAgentId,
+    guard: UsageGuardSettings,
+  ): Promise<StopBackgroundResult> {
+    const installedByAgent: Partial<Record<BuiltInAgentId, boolean>> = {};
+    for (const id of ALL_AGENT_IDS) {
+      const adapter = this.catalog.get(id);
+      if (adapter) {
+        installedByAgent[id] = adapter.getHealthSnapshot(guard, false, this.adapters.has(id)).installed;
+      }
+    }
+    const ctx = this.buildRuntimeContext(installedByAgent);
+    return this.runtimeProbe.stopStandbyAgent(agentId, ctx);
+  }
+
   getAllHealthSnapshots(
     guard: UsageGuardSettings,
     forceRefresh = false,
   ): Record<BuiltInAgentId, AgentHealthSnapshot> {
     const out = {} as Record<BuiltInAgentId, AgentHealthSnapshot>;
+    const installedByAgent: Partial<Record<BuiltInAgentId, boolean>> = {};
     for (const id of ALL_AGENT_IDS) {
       const adapter = this.catalog.get(id)!;
       const isReg = this.adapters.has(id);
-      out[id] = adapter.getHealthSnapshot(guard, forceRefresh, isReg);
+      const snap = adapter.getHealthSnapshot(guard, forceRefresh, isReg);
+      out[id] = snap;
+      installedByAgent[id] = snap.installed;
+    }
+
+    const runtimes = this.runtimeProbe.classifyAll(this.buildRuntimeContext(installedByAgent));
+    for (const id of ALL_AGENT_IDS) {
+      if (out[id]) {
+        out[id].runtime = runtimes[id];
+      }
     }
     return out;
   }

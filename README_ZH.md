@@ -12,8 +12,8 @@
     <a href="./CONTRIBUTING.md">扩展新 Agent</a>
   </p>
   <p>
-    <a href="https://github.com/JiuQiong/syzygy/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/JiuQiong/syzygy/actions/workflows/ci.yml/badge.svg" /></a>
-    <img alt="Version: 2.1.0" src="https://img.shields.io/badge/Version-2.1.0-22d3ee.svg" />
+    <a href="https://github.com/JiuQiong/Syzygy-for-Antigravity/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/JiuQiong/Syzygy-for-Antigravity/actions/workflows/ci.yml/badge.svg" /></a>
+    <img alt="Version: 2.2.0" src="https://img.shields.io/badge/Version-2.2.0-22d3ee.svg" />
     <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-34d399.svg" />
     <img alt="Node >= 22.5" src="https://img.shields.io/badge/Node-%E2%89%A522.5-34d399.svg" />
     <img alt="MCP App SEP-1865" src="https://img.shields.io/badge/MCP%20App-SEP--1865-a78bfa.svg" />
@@ -84,7 +84,7 @@ Syzygy v2.0 内置 **12 款 Agent 适配器**。**默认不自动注册任何外
     - **其余 9 款 CLI Agent**：本地遥测汇总的当日任务数上限、当日 Token 上限与当日费用上限（USD）。
   - 支持三种超限策略：**硬拦截（`block`）**、**自动降级（`fallback`）**、**仅警告（`warn`）**。
 - **Argus 风格原生双语面板（简体中文 / English）**
-  - **Agent 活动状态与用量卡片**：动态呈现所有已注册 Agent 的 `工作中 / 已激活 / 待命 / 未连接` 状态与实时配额/用量。
+  - **Agent 活动状态与用量卡片**：动态呈现所有已注册 Agent 的四级实时状态（`离线 / 待命 / 在线 / 工作中`），在 `待命`（隐藏后台）旁提供专属一键关闭按钮，并以 `分配 / 自有 / 分配+自有` 后缀区分 Syzygy 派发任务与 Agent 自有任务。
   - **4 通道 KPI 遥测卡**：内嵌实时 SVG Sparkline（缓存命中率、输入 Token、输出 Token、命令与工具），支持按 Agent 维度切换统计范围。
   - **执行细节默认折叠**：默认聚焦任务摘要与最终结论，点击按需展开 Shell 命令、工具调用、步级 Token/缓存曲线、事件流与文件改动。
   - **跨 Agent 接力（Cross-Agent Handoff）**：一键打包任意任务的结论与改动文件转交给任意已注册 Agent（支持指定模型与思考强度）。
@@ -110,7 +110,7 @@ Syzygy v2.0 内置 **12 款 Agent 适配器**。**默认不自动注册任何外
 ### Windows (PowerShell)
 
 ```powershell
-git clone https://github.com/JiuQiong/syzygy.git "$env:USERPROFILE\.gemini\config\plugins\syzygy"
+git clone https://github.com/JiuQiong/Syzygy-for-Antigravity.git "$env:USERPROFILE\.gemini\config\plugins\syzygy"
 cd "$env:USERPROFILE\.gemini\config\plugins\syzygy"
 npm install
 npm run build
@@ -119,7 +119,7 @@ npm run build
 ### macOS / Linux
 
 ```bash
-git clone https://github.com/JiuQiong/syzygy.git ~/.gemini/config/plugins/syzygy
+git clone https://github.com/JiuQiong/Syzygy-for-Antigravity.git ~/.gemini/config/plugins/syzygy
 cd ~/.gemini/config/plugins/syzygy
 npm install
 npm run build

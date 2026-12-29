@@ -155,7 +155,7 @@ function buildDashboardSnapshot(
 
 const server = new McpServer({
   name: 'syzygy',
-  version: '2.1.0',
+  version: '2.2.0',
 });
 
 // 1. UI HTML Resource (read fresh per request)
@@ -218,7 +218,7 @@ registerAppTool(
       s.routingMode === 'fixed'
         ? `固定默认: ${s.defaultAgent}`
         : `复杂度路由: H→${s.complexityRoutes.high.target}, M→${s.complexityRoutes.medium.target}, L→${s.complexityRoutes.low.target}`;
-    const summary = `Syzygy v2.0 面板已打开（已注册 ${snapshot.registeredAgentIds.join(', ')} · ${modeDesc} · 用量限制: ${s.usageGuard.enabled ? '开启' : '关闭'}）。当前 ${snapshot.global.runningJobs} 运行中 / 共 ${snapshot.global.totalJobs} 任务。`;
+    const summary = `Syzygy v2.2 面板已打开（已注册 ${snapshot.registeredAgentIds.join(', ')} · ${modeDesc} · 用量限制: ${s.usageGuard.enabled ? '开启' : '关闭'}）。当前 ${snapshot.global.runningJobs} 运行中 / 共 ${snapshot.global.totalJobs} 任务。`;
     return {
       content: [{ type: 'text', text: summary }],
       structuredContent: {
@@ -268,7 +268,15 @@ server.registerTool(
       `Usage Guard: ${settings.usageGuard.enabled ? `ENABLED (policy=${settings.usageGuard.onLimitExceeded})` : 'DISABLED'}`,
       ...registeredIds.map((id) => {
         const a = agents[id];
-        return `- ${a.displayName} (${id}): ${a.available ? 'connected' : 'offline'} | ${a.defaultModelLabel} | ${a.limitStatus.summary}`;
+        const rt = a.runtime;
+        const rtLabel = rt
+          ? rt.state === 'working'
+            ? `working(${rt.workSource})`
+            : rt.state
+          : a.available
+            ? 'online'
+            : 'offline';
+        return `- ${a.displayName} (${id}): ${rtLabel} | ${a.defaultModelLabel} | ${a.limitStatus.summary}`;
       }),
     ];
     return {
@@ -277,9 +285,8 @@ server.registerTool(
   },
 );
 
-// 4. Unified dispatch tool (supports auto High/Medium/Low routing, single agent, or dual-agent parallel target)
-registerAppTool(
-  server,
+// 4. Unified dispatch tool (non-UI tool; UI opens strictly in side pane via open_syzygy_monitor)
+server.registerTool(
   'syzygy_dispatch',
   {
     title: 'Dispatch Syzygy Task',
@@ -317,9 +324,6 @@ registerAppTool(
       wait: z.boolean().optional().describe('Wait until external agent finishes (default false).'),
       timeout_sec: z.number().int().min(5).max(1800).optional(),
     },
-    _meta: {
-      ui: { resourceUri: APP_URI },
-    },
   },
   async (args) => {
     const res = router.dispatch({
@@ -346,7 +350,6 @@ registerAppTool(
       const results = await Promise.all(
         externalJobs.map((j) => registry.get(j.agentId).waitForJob(j.id, timeoutMs)),
       );
-      const snapshot = buildDashboardSnapshot(res.jobs[0]?.id, res.batchId);
       const reports = results.map((r) =>
         `${r.timedOut ? '[TIMED OUT]\n' : ''}${formatJobReport(r.job)}`,
       );
@@ -363,11 +366,14 @@ registerAppTool(
             text: [...res.warnings, ...hostNote, ...reports].filter(Boolean).join('\n\n'),
           },
         ],
-        structuredContent: snapshot as unknown as Record<string, unknown>,
+        structuredContent: {
+          selectedJobId: res.jobs[0]?.id ?? null,
+          jobIds: res.jobs.map((j) => j.id),
+          batchId: res.batchId ?? null,
+        },
       };
     }
 
-    const snapshot = buildDashboardSnapshot(res.jobs[0]?.id, res.batchId);
     const lines: string[] = [];
     if (res.warnings.length > 0) lines.push(...res.warnings);
     for (const j of res.jobs) {
@@ -396,14 +402,17 @@ registerAppTool(
 
     return {
       content: [{ type: 'text', text: lines.join('\n') }],
-      structuredContent: snapshot as unknown as Record<string, unknown>,
+      structuredContent: {
+        selectedJobId: res.jobs[0]?.id ?? null,
+        jobIds: res.jobs.map((j) => j.id),
+        batchId: res.batchId ?? null,
+      },
     };
   },
 );
 
-// 5. Parallel batch dispatch
-registerAppTool(
-  server,
+// 5. Parallel batch dispatch (non-UI tool; UI opens strictly in side pane via open_syzygy_monitor)
+server.registerTool(
   'syzygy_dispatch_batch',
   {
     title: 'Dispatch Parallel Syzygy Batch',
@@ -433,9 +442,6 @@ registerAppTool(
         .min(1)
         .max(12),
     },
-    _meta: {
-      ui: { resourceUri: APP_URI },
-    },
   },
   async (args) => {
     const res = router.dispatchBatch(
@@ -460,7 +466,6 @@ registerAppTool(
       },
     );
 
-    const snapshot = buildDashboardSnapshot(res.jobs[0]?.id, res.batchId);
     const lines = [
       ...res.warnings,
       `Dispatched Syzygy batch ${res.batchId} (${res.jobs.length} jobs):`,
@@ -472,14 +477,17 @@ registerAppTool(
     ];
     return {
       content: [{ type: 'text', text: lines.join('\n') }],
-      structuredContent: snapshot as unknown as Record<string, unknown>,
+      structuredContent: {
+        selectedJobId: res.jobs[0]?.id ?? null,
+        jobIds: res.jobs.map((j) => j.id),
+        batchId: res.batchId ?? null,
+      },
     };
   },
 );
 
-// 6. Resume existing job/session reusing cache
-registerAppTool(
-  server,
+// 6. Resume existing job/session reusing cache (non-UI tool; UI opens strictly in side pane via open_syzygy_monitor)
+server.registerTool(
   'syzygy_resume',
   {
     title: 'Resume Syzygy Session',
@@ -495,9 +503,6 @@ registerAppTool(
       bypass_limit: z.boolean().optional(),
       wait: z.boolean().optional(),
       timeout_sec: z.number().int().min(5).max(1800).optional(),
-    },
-    _meta: {
-      ui: { resourceUri: APP_URI },
     },
   },
   async (args) => {
@@ -516,7 +521,6 @@ registerAppTool(
       const { job: finalJob, timedOut } = await registry
         .get(job.agentId)
         .waitForJob(job.id, (args.timeout_sec ?? 300) * 1000);
-      const snapshot = buildDashboardSnapshot(finalJob.id, finalJob.batchId);
       const prefix = timedOut ? `Timed out after ${args.timeout_sec ?? 300}s.\n` : '';
       return {
         content: [
@@ -525,11 +529,14 @@ registerAppTool(
             text: [...warnings, `${prefix}${formatJobReport(finalJob)}`].filter(Boolean).join('\n'),
           },
         ],
-        structuredContent: snapshot as unknown as Record<string, unknown>,
+        structuredContent: {
+          selectedJobId: finalJob.id,
+          jobIds: [finalJob.id],
+          batchId: finalJob.batchId ?? null,
+        },
       };
     }
 
-    const snapshot = buildDashboardSnapshot(job.id, job.batchId);
     return {
       content: [
         {
@@ -540,7 +547,11 @@ registerAppTool(
           ].join('\n'),
         },
       ],
-      structuredContent: snapshot as unknown as Record<string, unknown>,
+      structuredContent: {
+        selectedJobId: job.id,
+        jobIds: [job.id],
+        batchId: job.batchId ?? null,
+      },
     };
   },
 );
@@ -784,6 +795,8 @@ registerAppTool(
   async (args) => {
     if (args?.force_refresh) {
       await maybeRefreshExternalUsage(true);
+    } else {
+      await registry.refreshRuntimePresenceAsync(false);
     }
     const snapshot = buildDashboardSnapshot(
       args?.job_id,
@@ -794,6 +807,42 @@ registerAppTool(
     return {
       content: [{ type: 'text', text: 'ok' }],
       structuredContent: snapshot as unknown as Record<string, unknown>,
+    };
+  },
+);
+
+registerAppTool(
+  server,
+  'ui_stop_background_agent',
+  {
+    title: 'UI Stop Standby Background Agent',
+    description:
+      'Safely terminate hidden background processes of an external agent when it is in standby state.',
+    inputSchema: {
+      agent: builtInAgentEnum,
+    },
+    _meta: APP_ONLY_META,
+  },
+  async (args) => {
+    const settings = settingsStore.getSettings();
+    const res = await registry.stopStandbyAgentAsync(
+      args.agent as BuiltInAgentId,
+      settings.usageGuard,
+    );
+    const snapshot = buildDashboardSnapshot(null, null, 40, true);
+    return {
+      content: [
+        {
+          type: 'text',
+          text: res.ok
+            ? `stopped ${args.agent} (${res.stoppedPids.join(',')})`
+            : res.reason ?? `failed to stop ${args.agent}`,
+        },
+      ],
+      structuredContent: {
+        ...res,
+        snapshot,
+      } as unknown as Record<string, unknown>,
     };
   },
 );

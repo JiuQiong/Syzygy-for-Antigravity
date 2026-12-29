@@ -12,8 +12,8 @@
     <a href="./CONTRIBUTING.md">Add an Agent</a>
   </p>
   <p>
-    <a href="https://github.com/JiuQiong/syzygy/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/JiuQiong/syzygy/actions/workflows/ci.yml/badge.svg" /></a>
-    <img alt="Version: 2.1.0" src="https://img.shields.io/badge/Version-2.1.0-22d3ee.svg" />
+    <a href="https://github.com/JiuQiong/Syzygy-for-Antigravity/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/JiuQiong/Syzygy-for-Antigravity/actions/workflows/ci.yml/badge.svg" /></a>
+    <img alt="Version: 2.2.0" src="https://img.shields.io/badge/Version-2.2.0-22d3ee.svg" />
     <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-34d399.svg" />
     <img alt="Node >= 22.5" src="https://img.shields.io/badge/Node-%E2%89%A522.5-34d399.svg" />
     <img alt="MCP App SEP-1865" src="https://img.shields.io/badge/MCP%20App-SEP--1865-a78bfa.svg" />
@@ -84,7 +84,7 @@ Syzygy v2.0 ships with **12 built-in agent adapters**. External CLI agents are *
     - **CLI Agents (9 new adapters)**: Daily jobs cap, daily token cap, and daily USD cost cap tracked locally from stream telemetry.
   - Configurable exceeded policy: **Hard Block (`block`)**, **Auto Fallback (`fallback`)**, or **Warn Only (`warn`)**.
 - **Argus-Inspired Native MCP App Dashboard (English / 简体中文)**
-  - **Agent Fleet Status & Quota Cards**: Live `Working / Active / Idle / Offline` pills for all registered agents.
+  - **Agent Fleet Status & Quota Cards**: Live 4-level runtime presence pills (`Offline / Standby / Online / Working`) with a Standby-only background close button and `Assigned / Native / Mixed` working-source suffixes.
   - **4-Channel KPI Cards** with embedded live SVG Sparklines (Cache Hit Rate, Input Tokens, Output Tokens, Commands & Tools) + dynamic per-agent scope switcher.
   - **Default-Collapsed Execution Inspector**: Focus on summaries & responses by default; expand Shell Commands, Tool Calls, Step Token/Cache Curves, Timeline, and File Changes on demand.
   - **Cross-Agent Handoff**: One-click handoff of any completed task's findings and changed files to any registered agent (with custom model & thinking effort selection).
@@ -112,7 +112,7 @@ Clone directly into your Antigravity plugins directory and build:
 ### Windows (PowerShell)
 
 ```powershell
-git clone https://github.com/JiuQiong/syzygy.git "$env:USERPROFILE\.gemini\config\plugins\syzygy"
+git clone https://github.com/JiuQiong/Syzygy-for-Antigravity.git "$env:USERPROFILE\.gemini\config\plugins\syzygy"
 cd "$env:USERPROFILE\.gemini\config\plugins\syzygy"
 npm install
 npm run build
@@ -121,7 +121,7 @@ npm run build
 ### macOS / Linux
 
 ```bash
-git clone https://github.com/JiuQiong/syzygy.git ~/.gemini/config/plugins/syzygy
+git clone https://github.com/JiuQiong/Syzygy-for-Antigravity.git ~/.gemini/config/plugins/syzygy
 cd ~/.gemini/config/plugins/syzygy
 npm install
 npm run build
@@ -203,7 +203,8 @@ flowchart LR
 
 ## Roadmap
 
-- [ ] Native quota/billing readers for additional CLI agents (Cursor, OpenCode, Kimi Work, etc.)
+- [x] Live balance & coding-plan quota readers for CLI agents (Cursor, OpenCode, Kimi Work, ZCode, MiniMax, Hermes, Grok Build, DSH)
+- [x] 4-level real-time agent runtime presence (`Offline / Standby / Online / Working · Assigned|Native|Mixed`) with standby background close control
 - [ ] User-defined Dispatch Blueprints persisted in `settings.json`
 - [ ] Exportable telemetry reports (JSON / Markdown)
 

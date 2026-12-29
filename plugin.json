@@ -1,13 +1,13 @@
 {
   "name": "syzygy",
   "displayName": "Syzygy",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "author": {
     "name": "JiuQiong",
     "url": "https://github.com/JiuQiong"
   },
-  "homepage": "https://github.com/JiuQiong/syzygy",
-  "repository": "https://github.com/JiuQiong/syzygy",
+  "homepage": "https://github.com/JiuQiong/Syzygy-for-Antigravity",
+  "repository": "https://github.com/JiuQiong/Syzygy-for-Antigravity",
   "description": "Unified multi-agent orchestration, High/Medium/Low complexity routing, manual agent registration (12 agents: Antigravity, Codex, DSH, OpenCode, Grok Build, Muse Code, ZCode, Kimi Work, Qoder, Hermes, Cursor, MiniMax Code), multi-agent usage limits, and Argus-inspired telemetry dashboard for Google Antigravity.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

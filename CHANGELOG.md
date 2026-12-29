@@ -2,6 +2,25 @@
 
 All notable changes to **Syzygy for Antigravity** are documented in this file.
 
+## [2.2.0] - 2026-12-29
+
+### Added
+- **4-Level Real-Time Agent Runtime Presence** (`src/adapters/runtime-probe.ts`):
+  - **Offline (`离线`)**: No agent client or task process running (explicitly ignores Windows system services like `codex-windows-sandbox-service.exe`).
+  - **Standby (`待命`)**: Agent desktop client or daemon running hidden in the background/tray (`MainWindowHandle == 0`), cleanly tracking top-level root PIDs.
+  - **Online (`在线`)**: Visible desktop client window (`MainWindowHandle != 0`) or foreground interactive CLI session.
+  - **Working (`工作中`) with Task-Source Suffixes**:
+    - `工作中 · 分配` / `Working · Assigned` (cyan pulse) for Syzygy-dispatched jobs;
+    - `工作中 · 自有` / `Working · Native` (purple pulse) for non-Syzygy CLI invocations and native desktop turns detected via Codex rollout `task_started` or DeepSeek Harness `session_projcache` (`openTurnStartSeq` / `openStep` / `pendingCalls`);
+    - `工作中 · 分配+自有` / `Working · Mixed` when both assigned and native tasks run simultaneously.
+- **Standby-Only Background Process Close Button (`ui_stop_background_agent`)**:
+  - Renders a compact `× 关闭` / `× Stop` button exclusively next to the **Standby (`待命`)** pill so hidden background clients can be shut down cleanly from the dashboard.
+  - Re-verifies runtime state on the server before termination and blocks stopping `antigravity`, visible `online` clients, or `working` agents.
+- **Runtime Probe Unit Test Suite** (`tests/runtime-probe.test.mjs`) covering offline, standby root PID extraction, online suppression, assigned/native/both task differentiation, and Codex/DSH native session log detection.
+
+### Fixed
+- **Prevent Inline Chat Embeds & Conversation Scroll-Jump**: Removed `_meta.ui.resourceUri` from `syzygy_dispatch`, `syzygy_dispatch_batch`, and `syzygy_resume` so dispatching/resuming tasks never embeds auto-resizing 800px iframes inside the conversation stream (which caused reopening a conversation to jump upward instead of landing at the bottom). Only `open_syzygy_monitor` binds the dashboard UI via `aux_pane` + `global` entrypoints, keeping Syzygy strictly in the side pane / sidebar.
+
 ## [2.1.0] - 2026-12-26
 
 ### Added
@@ -23,7 +42,7 @@ All notable changes to **Syzygy for Antigravity** are documented in this file.
   - When Desktop `dsh-usage/provider-snapshots.json` is absent, automatically queries DeepSeek's official read-only balance endpoint (`GET https://api.deepseek.com/user/balance`, 60s cached, 3s timeout) to display live account balance.
   - When Desktop `dsh-usage/usage-ledger.json` is absent, aggregates local `~/.dsh/storages/session_projcache/sessions/*.json` token records and estimates today/month spend using DeepSeek's official peak/off-peak CNY/USD pricing (clearly marked with `≈`).
 - **Auto-Open Syzygy Side Pane on Dispatch / Resume**:
-  - Updated `rules/AGENTS.md`, `skills/syzygy/SKILL.md`, and MCP dispatch/resume tool guidance to immediately invoke `open_syzygy_monitor` right after dispatching or resuming tasks (matching Codex Monitor behavior).
+  - Updated `rules/AGENTS.md`, `skills/syzygy/SKILL.md`, and MCP dispatch/resume tool guidance to immediately invoke `open_syzygy_monitor` right after dispatching or resuming tasks so the side pane opens automatically.
 
 ## [2.0.0] - 2026-12-25
 

@@ -144,6 +144,7 @@ const child = spawn(
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
       ...process.env,
+      SYZYGY_DISABLE_RUNTIME_PROBE: '1',
       DSH_HOME: testDshHome,
       DEEPSEEK_API_KEY: '',
       DEEPSEEK_API_BASE_URL: mockBaseUrl,
@@ -210,16 +211,17 @@ try {
   const initRes = await rpc('initialize', {
     protocolVersion: '2024-11-05',
     capabilities: {},
-    clientInfo: { name: 'syzygy-smoke', version: '2.1.0' },
+    clientInfo: { name: 'syzygy-smoke', version: '2.2.0' },
   });
   assert.equal(initRes.result?.serverInfo?.name, 'syzygy');
-  assert.equal(initRes.result?.serverInfo?.version, '2.1.0');
+  assert.equal(initRes.result?.serverInfo?.version, '2.2.0');
   child.stdin.write(
     `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} })}\n`,
   );
 
   const toolsRes = await rpc('tools/list');
-  const toolNames = (toolsRes.result?.tools ?? []).map((t) => t.name);
+  const toolsList = toolsRes.result?.tools ?? [];
+  const toolNames = toolsList.map((t) => t.name);
   for (const name of [
     'open_syzygy_monitor',
     'syzygy_get_config',
@@ -233,10 +235,24 @@ try {
     'syzygy_host_task',
     'ui_update_settings',
     'ui_handoff_job',
+    'ui_stop_background_agent',
   ]) {
     assert.ok(toolNames.includes(name), `missing tool ${name}`);
   }
-  console.log(`[PASS] tools/list (${toolNames.length} tools)`);
+  const byName = new Map(toolsList.map((t) => [t.name, t]));
+  const openMeta = byName.get('open_syzygy_monitor')?._meta ?? {};
+  assert.equal(openMeta?.ui?.resourceUri, 'ui://syzygy/dashboard.html', 'open_syzygy_monitor must bind dashboard UI');
+  const entrypoints = openMeta?.['com.google.antigravity/ui']?.entrypoints ?? [];
+  assert.ok(
+    entrypoints.some((e) => e.type === 'aux_pane') && entrypoints.some((e) => e.type === 'global'),
+    'open_syzygy_monitor must declare aux_pane and global entrypoints',
+  );
+  for (const nonInline of ['syzygy_dispatch', 'syzygy_dispatch_batch', 'syzygy_resume']) {
+    const m = byName.get(nonInline)?._meta ?? {};
+    assert.equal(m?.ui?.resourceUri, undefined, `${nonInline} must NOT embed inline chat UI`);
+    assert.equal(m?.['ui/resourceUri'], undefined, `${nonInline} must NOT embed legacy inline chat UI`);
+  }
+  console.log(`[PASS] tools/list (${toolNames.length} tools · side-pane only, no inline chat iframe)`);
 
   const resRead = await rpc('resources/read', { uri: 'ui://syzygy/dashboard.html' });
   const html = resRead.result?.contents?.[0]?.text ?? '';
@@ -385,6 +401,26 @@ try {
   });
   assert.ok(!agyDone.result?.isError);
   console.log(`[PASS] Antigravity host task lifecycle with MEDIUM complexity (${agyJobId})`);
+
+  // Verify runtime snapshot structure & standby-stop safety guardrails
+  const snapRes = await rpc('tools/call', { name: 'ui_get_snapshot', arguments: {} });
+  const rtAgy = snapRes.result?.structuredContent?.agents?.antigravity?.runtime;
+  const rtCodex = snapRes.result?.structuredContent?.agents?.codex?.runtime;
+  assert.equal(rtAgy?.state, 'online', 'Antigravity host should be online when idle');
+  assert.equal(rtCodex?.state, 'offline', 'Codex should be offline when runtime probe disabled & no jobs');
+
+  const stopHostRes = await rpc('tools/call', {
+    name: 'ui_stop_background_agent',
+    arguments: { agent: 'antigravity' },
+  });
+  assert.equal(stopHostRes.result?.structuredContent?.ok, false, 'Must never allow stopping host agent');
+
+  const stopOfflineRes = await rpc('tools/call', {
+    name: 'ui_stop_background_agent',
+    arguments: { agent: 'codex' },
+  });
+  assert.equal(stopOfflineRes.result?.structuredContent?.ok, false, 'Must not stop offline agent');
+  console.log('[PASS] Runtime presence snapshots & standby-stop safety guardrails');
 } finally {
   child.kill();
   mockApiServer.close();

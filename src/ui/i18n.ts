@@ -22,9 +22,17 @@ export interface I18nStrings {
   limitOff: string;
   limitBadgeShort: string;
   agentStateWorking: string;
-  agentStateActive: string;
-  agentStateIdle: string;
+  agentStateWorkAssigned: string;
+  agentStateWorkNative: string;
+  agentStateWorkBoth: string;
+  agentStateOnline: string;
+  agentStateStandby: string;
   agentStateOffline: string;
+  btnStopStandby: string;
+  btnStoppingStandby: string;
+  btnStopStandbyTitle: string;
+  toastStoppedBg: (name: string) => string;
+  toastStopBgFailed: (msg: string) => string;
   quota5h: string;
   quota7d: string;
   quotaUsed: string;
@@ -239,9 +247,17 @@ const ZH: I18nStrings = {
   limitOff: '用量限制: 关',
   limitBadgeShort: '限额开',
   agentStateWorking: '工作中',
-  agentStateActive: '已激活',
-  agentStateIdle: '待命',
-  agentStateOffline: '未连接',
+  agentStateWorkAssigned: '分配',
+  agentStateWorkNative: '自有',
+  agentStateWorkBoth: '分配+自有',
+  agentStateOnline: '在线',
+  agentStateStandby: '待命',
+  agentStateOffline: '离线',
+  btnStopStandby: '关闭',
+  btnStoppingStandby: '关闭中…',
+  btnStopStandbyTitle: '关闭该 Agent 的后台隐藏进程',
+  toastStoppedBg: (name) => `已关闭 ${name} 后台进程`,
+  toastStopBgFailed: (msg) => `关闭后台进程失败：${msg}`,
   quota5h: '5 小时额度',
   quota7d: '7 天额度',
   quotaUsed: '已用',
@@ -456,9 +472,17 @@ const EN: I18nStrings = {
   limitOff: 'Limits: OFF',
   limitBadgeShort: 'Limits ON',
   agentStateWorking: 'Working',
-  agentStateActive: 'Active',
-  agentStateIdle: 'Idle',
+  agentStateWorkAssigned: 'Assigned',
+  agentStateWorkNative: 'Native',
+  agentStateWorkBoth: 'Mixed',
+  agentStateOnline: 'Online',
+  agentStateStandby: 'Standby',
   agentStateOffline: 'Offline',
+  btnStopStandby: 'Stop',
+  btnStoppingStandby: 'Stopping…',
+  btnStopStandbyTitle: 'Terminate hidden background process for this agent',
+  toastStoppedBg: (name) => `Stopped ${name} background process`,
+  toastStopBgFailed: (msg) => `Failed to stop background process: ${msg}`,
   quota5h: '5h Window',
   quota7d: '7d Window',
   quotaUsed: 'Used',

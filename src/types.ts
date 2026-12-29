@@ -558,6 +558,28 @@ export interface UsageLimitCheckResult {
   summary: string;
 }
 
+export type AgentRuntimeState = 'offline' | 'standby' | 'online' | 'working';
+export type AgentWorkSource = 'none' | 'assigned' | 'native' | 'both';
+
+export interface AgentRuntimeSnapshot {
+  /** 4-level runtime presence: offline (未启动) | standby (隐藏后台在线) | online (显式客户端在线) | working (运行任务中) */
+  state: AgentRuntimeState;
+  /** Distinguishes Syzygy-assigned tasks vs agent's own native tasks when state === 'working' */
+  workSource: AgentWorkSource;
+  /** Number of Syzygy-dispatched active jobs for this agent */
+  assignedTaskCount: number;
+  /** Number of detected native (non-Syzygy) active tasks for this agent */
+  nativeTaskCount: number;
+  /** True if a visible desktop client window or interactive foreground CLI is running */
+  hasVisibleClient: boolean;
+  /** True if hidden/background client or daemon processes are running without a visible window */
+  hasBackgroundProcess: boolean;
+  /** Root PIDs eligible for safe termination ONLY while in standby state */
+  backgroundPids: number[];
+  /** Human-readable process/task hint for UI tooltip */
+  detail: string | null;
+}
+
 export interface AgentHealthSnapshot {
   id: BuiltInAgentId;
   displayName: string;
@@ -582,6 +604,7 @@ export interface AgentHealthSnapshot {
   activeInRouting: boolean;
   limitMode: 'host' | 'codex-quota' | 'dsh-budget' | 'cli-usage';
   limitStatus: UsageLimitCheckResult;
+  runtime?: AgentRuntimeSnapshot;
   antigravityModels?: AntigravityModelsState;
   codexModels?: CodexModelsState;
   codexQuota?: CodexQuotaState | null;
