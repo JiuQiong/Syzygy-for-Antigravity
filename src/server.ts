@@ -155,7 +155,7 @@ function buildDashboardSnapshot(
 
 const server = new McpServer({
   name: 'syzygy',
-  version: '2.2.0',
+  version: '2.2.9',
 });
 
 // 1. UI HTML Resource (read fresh per request)
@@ -218,7 +218,7 @@ registerAppTool(
       s.routingMode === 'fixed'
         ? `固定默认: ${s.defaultAgent}`
         : `复杂度路由: H→${s.complexityRoutes.high.target}, M→${s.complexityRoutes.medium.target}, L→${s.complexityRoutes.low.target}`;
-    const summary = `Syzygy v2.2 面板已打开（已注册 ${snapshot.registeredAgentIds.join(', ')} · ${modeDesc} · 用量限制: ${s.usageGuard.enabled ? '开启' : '关闭'}）。当前 ${snapshot.global.runningJobs} 运行中 / 共 ${snapshot.global.totalJobs} 任务。`;
+    const summary = `Syzygy v2.2.9 面板已打开（已注册 ${snapshot.registeredAgentIds.join(', ')} · ${modeDesc} · 用量限制: ${s.usageGuard.enabled ? '开启' : '关闭'}）。当前 ${snapshot.global.runningJobs} 运行中 / 共 ${snapshot.global.totalJobs} 任务。`;
     return {
       content: [{ type: 'text', text: summary }],
       structuredContent: {
@@ -682,6 +682,7 @@ server.registerTool(
   async (args) => {
     if (args.batch_id) {
       const res = router.cancelBatch(args.batch_id);
+      registry.runtimeProbe.invalidateCache();
       return {
         content: [
           {
@@ -693,6 +694,7 @@ server.registerTool(
     }
     if (args.job_id) {
       const res = router.cancel(args.job_id);
+      registry.runtimeProbe.invalidateCache();
       return {
         content: [
           {
@@ -1064,6 +1066,8 @@ registerAppTool(
   },
   async (args) => {
     router.cancel(args.job_id);
+    registry.runtimeProbe.invalidateCache();
+    await registry.refreshRuntimePresenceAsync(true);
     const snapshot = buildDashboardSnapshot(args.job_id);
     return {
       content: [{ type: 'text', text: 'cancelled' }],

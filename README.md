@@ -13,7 +13,7 @@
   </p>
   <p>
     <a href="https://github.com/JiuQiong/Syzygy-for-Antigravity/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/JiuQiong/Syzygy-for-Antigravity/actions/workflows/ci.yml/badge.svg" /></a>
-    <img alt="Version: 2.2.0" src="https://img.shields.io/badge/Version-2.2.0-22d3ee.svg" />
+    <img alt="Version: 2.2.9" src="https://img.shields.io/badge/Version-2.2.9-22d3ee.svg" />
     <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-34d399.svg" />
     <img alt="Node >= 22.5" src="https://img.shields.io/badge/Node-%E2%89%A522.5-34d399.svg" />
     <img alt="MCP App SEP-1865" src="https://img.shields.io/badge/MCP%20App-SEP--1865-a78bfa.svg" />

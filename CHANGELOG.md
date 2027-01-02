@@ -2,6 +2,26 @@
 
 All notable changes to **Syzygy for Antigravity** are documented in this file.
 
+## [2.2.9] - 2027-01-02
+
+### Fixed
+- **Prevent False Offline Flickers on Windows Process Probe Timeouts** (`src/adapters/runtime-probe.ts`):
+  - Replaced full-property unfiltered `Get-CimInstance Win32_Process` scans with targeted `-Property` + WQL `-Filter` queries (cutting Windows cold-probe latency from ~3.8s to ~1.0s) and raised shell timeout to `7000ms`.
+  - Distinguished probe failures (`null`) from genuinely empty process scans (`[]`) so transient timeouts preserve the last valid cached process snapshot instead of wiping it and flickering all agents to `Offline`, and blocked `stopStandbyAgent` from acting if the live re-verification scan fails.
+- **Fix Codex Desktop Native Turn Dropouts (NTFS Frozen `mtimeMs` & >32 KB Tail Loss)** (`src/adapters/runtime-probe.ts`):
+  - Combined `stat.mtimeMs` with the last JSON event's real `timestamp` so active Codex sessions held open on Windows NTFS are never skipped after 150s.
+  - Replaced fixed 32 KB tail parsing with UTF-8-safe backward chunk scanning so turns whose `task_started` happened >32 KB earlier remain accurately detected as `Working · Native`.
+  - Filtered out `originator: "codex_exec"`, `source: "exec"`, and `subagent` (e.g. `guardian`) rollouts from native session scanning so Syzygy's own tasks and subagents never double-count as native tasks.
+- **Fix Post-Cancel / Post-Complete Ghost `Working · Native` Flicker & Parent-Chain Ownership** (`src/adapters/registry.ts`, `src/adapters/runtime-probe.ts`, `src/server.ts`):
+  - Checked `curr.ppid === selfPid` and `syzygyPids.has(curr.ppid)` directly even when `selfPid` or wrapper shells are absent from the filtered process map.
+  - Retained recently completed/cancelled Syzygy job PIDs (30s grace) and session IDs (10m grace) in the exclusion context and invalidated/refreshed probe cache on cancellation.
+- **Distinguish Standalone Windows DSH CLI from DSH Desktop Standby** (`src/adapters/runtime-probe.ts`):
+  - Recognized standalone Electron-as-Node DSH CLI invocations (`DeepSeek Harness.exe --expose-internals ...\dsh-desktop-host\lib\cli.js`) as `Online` (interactive) or `Working · Native` (headless/`--json`/`-p`) instead of misclassifying them as `Standby` with killable background PIDs.
+- **Eliminate Workspace Path & Subcommand False Positives** (`src/adapters/runtime-probe.ts`):
+  - Added proper command-line tokenization and entrypoint-only matching for `node` / `python` processes plus flag-aware Codex subcommand parsing so paths such as `D:\Codex`, `D:\hermes`, or `D:\exec` never falsely mark idle/offline agents as `Online` or `Working`.
+- **Queue Manual Dashboard Refresh Clicks During Active Polls** (`src/ui/app.ts`):
+  - Queued `forceRefresh` requests arriving while `isPolling` is active instead of silently dropping them.
+
 ## [2.2.0] - 2026-12-29
 
 ### Added

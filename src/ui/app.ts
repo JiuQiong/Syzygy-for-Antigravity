@@ -44,7 +44,7 @@ type StatusFilter = 'all' | 'running' | 'completed' | 'failed';
 type DispatchTab = 'smart' | 'single' | 'parallel' | 'blueprint';
 type SessionAgentTab = 'all' | 'codex' | 'dsh';
 
-const app = new App({ name: 'Syzygy', version: '2.2.0' }, {});
+const app = new App({ name: 'Syzygy', version: '2.2.9' }, {});
 
 const SYZYGY_EMBLEM_SVG = `
 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -103,6 +103,9 @@ let confirmClearAllSessions = false;
 let canSendMessage = false;
 let canUpdateContext = false;
 let isPolling = false;
+let pendingForceRefresh = false;
+let pendingPreferJobId: string | null | undefined = undefined;
+let pendingPreferBatchId: string | null | undefined = undefined;
 let pollTimer: number | null = null;
 let busyAction = false;
 let stoppingBgAgent: BuiltInAgentId | null = null;
@@ -536,7 +539,14 @@ async function fetchSnapshot(
   forceRefresh = false,
   preferBatchId?: string | null,
 ): Promise<void> {
-  if (isPolling) return;
+  if (isPolling) {
+    if (forceRefresh || preferJobId !== undefined || preferBatchId !== undefined) {
+      pendingForceRefresh = pendingForceRefresh || forceRefresh;
+      if (preferJobId !== undefined) pendingPreferJobId = preferJobId;
+      if (preferBatchId !== undefined) pendingPreferBatchId = preferBatchId;
+    }
+    return;
+  }
   isPolling = true;
   try {
     const targetId = preferJobId !== undefined ? preferJobId : selectedJobId;
@@ -559,6 +569,19 @@ async function fetchSnapshot(
     }
   } finally {
     isPolling = false;
+    if (
+      pendingForceRefresh ||
+      pendingPreferJobId !== undefined ||
+      pendingPreferBatchId !== undefined
+    ) {
+      const nextForce = pendingForceRefresh;
+      const nextJob = pendingPreferJobId;
+      const nextBatch = pendingPreferBatchId;
+      pendingForceRefresh = false;
+      pendingPreferJobId = undefined;
+      pendingPreferBatchId = undefined;
+      void fetchSnapshot(nextJob, nextForce, nextBatch);
+    }
   }
 }
 
@@ -1063,7 +1086,7 @@ function renderNav(): void {
     .join('');
 
   const regCount = snapshot?.registeredAgentIds?.length ?? 1;
-  railMetaEl.innerHTML = `<span>${regCount}/${ALL_AGENT_IDS.length} Agents</span><span>v2.2</span>`;
+  railMetaEl.innerHTML = `<span>${regCount}/${ALL_AGENT_IDS.length} Agents</span><span>v2.2.9</span>`;
 }
 
 function renderTopbar(): void {

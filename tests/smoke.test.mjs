@@ -211,10 +211,10 @@ try {
   const initRes = await rpc('initialize', {
     protocolVersion: '2024-11-05',
     capabilities: {},
-    clientInfo: { name: 'syzygy-smoke', version: '2.2.0' },
+    clientInfo: { name: 'syzygy-smoke', version: '2.2.9' },
   });
   assert.equal(initRes.result?.serverInfo?.name, 'syzygy');
-  assert.equal(initRes.result?.serverInfo?.version, '2.2.0');
+  assert.equal(initRes.result?.serverInfo?.version, '2.2.9');
   child.stdin.write(
     `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} })}\n`,
   );

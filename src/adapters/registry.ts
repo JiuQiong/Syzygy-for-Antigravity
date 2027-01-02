@@ -158,12 +158,23 @@ export class AdapterRegistry {
     const syzygyPidsByAgent: Partial<Record<BuiltInAgentId, Set<number>>> = {};
     const syzygySessionIdsByAgent: Partial<Record<BuiltInAgentId, Set<string>>> = {};
     const assignedCountsByAgent: Partial<Record<BuiltInAgentId, number>> = {};
+    const now = Date.now();
+    const RECENT_PID_GRACE_MS = 30_000;
+    const RECENT_SESSION_GRACE_MS = 600_000;
 
     for (const job of this.store.listRawJobs()) {
-      if (job.status !== 'running' && job.status !== 'queued') continue;
       const aid = job.agentId as BuiltInAgentId;
-      assignedCountsByAgent[aid] = (assignedCountsByAgent[aid] ?? 0) + 1;
-      if (typeof job.pid === 'number' && job.pid > 0) {
+      const isActive = job.status === 'running' || job.status === 'queued';
+      const endedAt = job.completedAt ?? job.startedAt ?? job.createdAt;
+      const ageSinceEnd = Math.max(0, now - endedAt);
+
+      if (isActive) {
+        assignedCountsByAgent[aid] = (assignedCountsByAgent[aid] ?? 0) + 1;
+      }
+
+      // Keep recently finished/cancelled Syzygy PIDs in exclusion set briefly so stale cached
+      // processes or async exiting children never flicker as "working · native".
+      if ((isActive || ageSinceEnd <= RECENT_PID_GRACE_MS) && typeof job.pid === 'number' && job.pid > 0) {
         let pids = syzygyPidsByAgent[aid];
         if (!pids) {
           pids = new Set<number>();
@@ -171,7 +182,10 @@ export class AdapterRegistry {
         }
         pids.add(job.pid);
       }
-      if (job.sessionId) {
+
+      // Keep recently finished/cancelled Syzygy sessions in exclusion set so interrupted rollouts
+      // or DSH projcache files with open turns never trigger false native activity.
+      if ((isActive || ageSinceEnd <= RECENT_SESSION_GRACE_MS) && job.sessionId) {
         let sids = syzygySessionIdsByAgent[aid];
         if (!sids) {
           sids = new Set<string>();
